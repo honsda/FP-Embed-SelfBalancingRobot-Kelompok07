@@ -47,6 +47,32 @@ The robot is its own access point — no router, no phone app.
 2. Join Wi-Fi **`BalanceBot`** / **`balance123`**.
 3. Open **http://192.168.4.1** (or **http://balancebot.local**).
 
+### Opening it again later
+
+The network only exists **while the robot is powered**, so every session is
+the same three steps: power it, join `BalanceBot`, open `192.168.4.1`.
+
+* **Phone:** Settings → Wi-Fi → `BalanceBot`. Android will complain that
+  there is "no internet" and may offer to switch back to your home network —
+  tap **Keep connection** / **Stay connected**, or the page will hang. iOS
+  behaves the same once you accept the "no internet" warning.
+* **Laptop:** join the same network in the Wi-Fi menu, then bookmark
+  `http://192.168.4.1`.
+* **The IP never changes** in access-point mode: it is always `192.168.4.1`.
+  `balancebot.local` is an mDNS convenience and does not resolve on every
+  phone/OS, so use the numeric address when in doubt.
+* **`WIFI OFF`** on the dashboard shuts the radio down until the next reset.
+  Power-cycle to get the page back.
+* To rename the network or change the password, edit `WIFI_SSID` /
+  `WIFI_PASS` in `include/config.h` and reflash. The password must be at
+  least 8 characters.
+
+Because the robot is the AP, your phone is **off the internet** while it is
+connected. That is normal for this design — it is a direct link to the robot,
+not a route through your home router. If you would rather keep your normal
+Wi-Fi and reach the robot over the home network (station mode), that is a
+different configuration; it is not enabled in this firmware.
+
 ```
 ┌──────────────────────────────────────────────┐
 │ BALANCEBOT                          ● LIVE   │
