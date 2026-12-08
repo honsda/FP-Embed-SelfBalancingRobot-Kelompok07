@@ -36,6 +36,11 @@ static const char DASHBOARD_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
     grid-template-columns:repeat(auto-fit,minmax(300px,1fr));max-width:1200px;margin:0 auto}
   .card{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:16px}
   .card.wide{grid-column:1/-1}
+  .warnbar{display:flex;align-items:center;justify-content:center;gap:12px;
+    padding:9px 16px;background:#241f0f;border-bottom:1px solid #3d3115;
+    color:var(--warn);font-size:12px;letter-spacing:.05em;flex-wrap:wrap}
+  .warnbar.hide{display:none}
+  .warnbar button{padding:4px 12px;font-size:10px;letter-spacing:.12em}
   .k{font-size:10px;letter-spacing:.16em;color:var(--dim);margin-bottom:6px}
   .hero{display:flex;align-items:flex-end;gap:26px;flex-wrap:wrap}
   .big{font-size:52px;line-height:1;font-weight:600;font-variant-numeric:tabular-nums}
@@ -96,6 +101,11 @@ static const char DASHBOARD_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
   <a class="pill go" href="/drive">DRIVE &rarr;</a>
 </header>
 
+<div id="imuwarn" class="warnbar hide">
+  <span id="imuwarnmsg">IMU OFFLINE &mdash; no answer on I2C. Retrying every 2 s.</span>
+  <button onclick="scanBus()">SCAN BUS</button>
+</div>
+
 <main>
   <section class="card hero wide">
     <div>
@@ -122,7 +132,11 @@ static const char DASHBOARD_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
   </section>
 
   <section class="card wide">
-    <div class="k">IMU &mdash; RAW AXES</div>
+    <div class="k" style="display:flex;justify-content:space-between;align-items:center">
+      <span>IMU &mdash; RAW AXES</span>
+      <button style="padding:4px 12px;font-size:10px;letter-spacing:.12em"
+              onclick="scanBus()">SCAN BUS</button>
+    </div>
     <div class="imu">
       <div class="axis"><span class="k">ACCEL X</span>
         <b id="ax">0.00<small>g</small></b>
@@ -237,6 +251,20 @@ function killWifi(){
   send("x");
 }
 
+async function scanBus(){
+  try{
+    const r = await (await api("/api/scan")).json();
+    if(r.busy){ log("! scan skipped: sampler is running"); }
+    else if(r.n === 0){
+      log("! scan: nothing on I2C. Check 3V3/GND, SDA=8, SCL=9, AD0->GND, pull-ups.");
+    }else{
+      const names = r.addrs.map(a => a === "0x68" ? "0x68 (MPU6050)" :
+                                    a === "0x69" ? "0x69 (AD0 high!)" : a);
+      log("> scan: " + names.join("  "));
+    }
+  }catch(e){ log("! scan request failed"); }
+}
+
 function axis(id, bar, value, full, dec, unit){
   const v = Number(value);
   const el = $(id), b = $(bar);
@@ -258,16 +286,27 @@ function render(s){
   const p = Math.max(-45, Math.min(45, s.pitch));
   $("needle").style.left = (50 + p * (50 / 45)) + "%";
 
-  axis("ax", "bax", s.ax, 2, 2, "g");
-  axis("ay", "bay", s.ay, 2, 2, "g");
-  axis("az", "baz", s.az, 2, 2, "g");
-  axis("gx", "bgx", s.gx, 250, 1, "&deg;/s");
-  axis("gy", "bgy", s.gy, 250, 1, "&deg;/s");
-  axis("gz", "bgz", s.gz, 250, 1, "&deg;/s");
-  $("roll").innerHTML = (s.roll < 0 ? "" : "+") + s.roll.toFixed(1) + "&deg;";
-  $("yaw").innerHTML  = (s.yaw < 0 ? "" : "+") + s.yaw.toFixed(1) + "&deg;/s";
-  $("sdt").innerHTML  = s.imu_dt.toFixed(1) + "ms";
-  $("seq").textContent = s.seq;
+  const on = s.imu !== false;
+  $("imuwarn").classList.toggle("hide", on);
+
+  axis("ax", "bax", on ? s.ax : NaN, 2, 2, "g");
+  axis("ay", "bay", on ? s.ay : NaN, 2, 2, "g");
+  axis("az", "baz", on ? s.az : NaN, 2, 2, "g");
+  axis("gx", "bgx", on ? s.gx : NaN, 250, 1, "&deg;/s");
+  axis("gy", "bgy", on ? s.gy : NaN, 250, 1, "&deg;/s");
+  axis("gz", "bgz", on ? s.gz : NaN, 250, 1, "&deg;/s");
+
+  if(on){
+    $("roll").innerHTML = (s.roll < 0 ? "" : "+") + s.roll.toFixed(1) + "&deg;";
+    $("yaw").innerHTML  = (s.yaw < 0 ? "" : "+") + s.yaw.toFixed(1) + "&deg;/s";
+    $("sdt").innerHTML  = s.imu_dt.toFixed(1) + "ms";
+    $("seq").textContent = s.seq;
+  }else{
+    $("roll").innerHTML = "&mdash;";
+    $("yaw").innerHTML  = "&mdash;";
+    $("sdt").innerHTML  = "&mdash;";
+    $("seq").textContent = "0";
+  }
 
   $("hz").textContent     = s.hz.toFixed(0);
   $("jit").textContent    = s.jitter + "us";

@@ -22,7 +22,43 @@
  *    CORE 1  loop()     prio 1    25 Hz   console + telemetry + LED.
  *                                         Lowest priority, so it can only
  *                                         run when the IMU task is idle.
+ *
+ *  If the MPU6050 is not present at boot the robot still comes up, with the
+ *  dashboard alive in FAILSAFE and the motors coasting. loop() then probes
+ *  the bus every two seconds, so wiring the sensor after power-on recovers
+ *  without a reset.
  * ===================================================================== */
+
+namespace {
+
+bool     s_imuUp     = false;
+bool     s_controlUp = false;
+uint32_t s_lastProbe = 0;
+
+constexpr uint32_t kRetryMs = 2000;
+
+void startImuAndControl() {
+  Serial.println("[imu] found - calibrating gyro, keep the robot still...");
+  imu::startTask();
+
+  if (!imu::waitReady(6000)) {
+    Serial.println("!! calibration timed out - continuing anyway.");
+  }
+  imu::printInfo();
+
+  if (!s_controlUp) {
+    control::startTask();
+    s_controlUp = true;
+  }
+  s_imuUp = true;
+
+  if (shared::mode() != BotMode::CALIBRATING) {
+    shared::setMode(BotMode::DISARMED);
+  }
+  logq::writef("[boot] IMU online");
+}
+
+}  // namespace
 
 void setup() {
   Serial.begin(115200);
@@ -44,39 +80,37 @@ void setup() {
   logq::begin();
   control::begin();  // motors go to coast immediately
 
-  if (!imu::begin()) {
-    /* Do not halt: bring up the dashboard anyway. With no IMU there is no
-     * balance loop and the motors stay coasting, but you can still open the
-     * web page, see mode=FAILSAFE and the boot log, and re-check wiring. */
-    Serial.println("!! IMU init failed - motors stay coasting.");
+  if (imu::begin(true)) {
+    startImuAndControl();
+  } else {
+    Serial.println("!! IMU not found - motors stay coasting.");
+    Serial.println("[boot] DEGRADED: dashboard is up, probing I2C every 2 s.");
     shared::setMode(BotMode::FAILSAFE);
-    telemetry::begin();
-    webui::begin();
-    Serial.println("[boot] DEGRADED: no IMU. Fix I2C wiring, then reset.");
-    return;
   }
 
-  /* The IMU task calibrates the gyro before it publishes anything, so
-   * it must be started with the robot sitting still and upright. */
-  Serial.println("[boot] calibrating gyro - keep the robot still...");
-  imu::startTask();
-
-  if (!imu::waitReady(6000)) {
-    Serial.println("!! calibration timed out - continuing anyway.");
-  }
-  imu::printInfo();
-
-  control::startTask();
   telemetry::begin();
   webui::begin();
+  s_lastProbe = millis();
 
   Serial.println("[boot] ready.  'a' = arm, 'd' = disarm, '?' = help");
-  if (shared::mode() != BotMode::CALIBRATING) {
-    shared::setMode(BotMode::DISARMED);
-  }
 }
 
 void loop() {
+  /* Hot-plug / recovery: the sensor may have been wired up after boot, or
+   * its 3V3 rail may have been flaky. Keep probing until it answers, then
+   * bring the whole stack up without a reset. */
+  if (!s_imuUp && millis() - s_lastProbe >= kRetryMs) {
+    s_lastProbe = millis();
+    if (imu::begin(false)) {
+      startImuAndControl();
+    } else {
+      static uint16_t tries = 0;
+      if (++tries % 15 == 0) {   // ~every 30 s, not every probe
+        Serial.printf("[imu] still no answer after %u probes\n", tries);
+      }
+    }
+  }
+
   telemetry::poll();
   webui::poll();
   vTaskDelay(1);

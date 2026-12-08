@@ -139,8 +139,13 @@
         gz:     +(SIM.mode === 'ARMED' ? Math.sin(SIM.t * 0.6) * 12 : 0.2).toFixed(2),
         roll:   +(0.3 * Math.sin(SIM.t * 0.9)).toFixed(2),
         yaw:    +(SIM.mode === 'ARMED' ? Math.sin(SIM.t * 0.6) * 12 : 0.2).toFixed(2),
-        imu_dt: +(2.0 + Math.random() * 0.15).toFixed(3)
+        imu_dt: +(2.0 + Math.random() * 0.15).toFixed(3),
+        imu:    true
       }), 'application/json');
+    }
+
+    if (u.indexOf('/api/scan') === 0) {
+      return reply(JSON.stringify({ n: 1, addrs: ['0x68'] }), 'application/json');
     }
 
     if (u.indexOf('/api/drive') === 0) {

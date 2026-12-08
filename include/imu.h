@@ -10,8 +10,16 @@
 namespace imu {
 
 /* Wire up I2C, configure the chip (DLPF, ranges, sample rate) and check
- * WHO_AM_I. Does NOT start the sampling task yet. */
-bool begin();
+ * WHO_AM_I. Does NOT start the sampling task yet.
+ *
+ * verbose=false suppresses the boot-time chatter and the bus scan, so this
+ * can be called repeatedly as a hot-plug probe without flooding the log. */
+bool begin(bool verbose = true);
+
+/* Scan the I2C bus and write the ACKing addresses into `out` (max `max`).
+ * Returns how many were found. Does not print. Only call this when the IMU
+ * task is not running - it shares the Wire instance with the sampler. */
+int scan(uint8_t* out, int max);
 
 /* Create the Core-1 task and enable the data-ready interrupt.
  * The first thing the task does is a gyro-bias calibration, so the robot

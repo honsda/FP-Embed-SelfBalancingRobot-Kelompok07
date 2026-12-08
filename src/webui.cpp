@@ -15,6 +15,7 @@
 #include "control.h"
 #include "dashboard_html.h"
 #include "drive_html.h"
+#include "imu.h"
 #include "state.h"
 
 /* =====================================================================
@@ -51,7 +52,7 @@ String stateJson() {
            "\"jitter\":%lu,\"hz\":%.1f,\"up\":%lu,\"rc\":%s,"
            "\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,"
            "\"gx\":%.2f,\"gy\":%.2f,\"gz\":%.2f,"
-           "\"roll\":%.2f,\"yaw\":%.2f,\"imu_dt\":%.3f}",
+           "\"roll\":%.2f,\"yaw\":%.2f,\"imu_dt\":%.3f,\"imu\":%s}",
            modeName(shared::mode()), m.pitch, m.pitchRate,
            control::setpoint(), d.pidOut, d.throttleL, d.throttleR,
            kp, ki, kd,
@@ -62,7 +63,8 @@ String stateJson() {
            control::rcActive() ? "true" : "false",
            m.ax, m.ay, m.az,
            m.gx, m.gy, m.gz,
-           m.roll, m.yawRate, m.dt * 1000.0f);
+           m.roll, m.yawRate, m.dt * 1000.0f,
+           m.valid ? "true" : "false");
   return String(b);
 }
 
@@ -93,6 +95,27 @@ void handleDrive() {
   s_server.send(200, "text/plain", "");
 }
 
+/* On-demand I2C scan. Refuses while the sampler owns the bus: Wire is not
+ * thread-safe, so scanning mid-run could corrupt a sample. */
+void handleScan() {
+  const ImuState m = shared::imuSnapshot();
+  if (m.valid || shared::mode() == BotMode::CALIBRATING) {
+    s_server.send(200, "application/json", "{\"busy\":true}");
+    return;
+  }
+
+  uint8_t found[8];
+  const int n = imu::scan(found, 8);
+
+  char b[160];
+  int p = snprintf(b, sizeof(b), "{\"n\":%d,\"addrs\":[", n);
+  for (int i = 0; i < n && i < 8 && p < (int)sizeof(b) - 10; i++) {
+    p += snprintf(b + p, sizeof(b) - p, "%s\"0x%02X\"", i ? "," : "", found[i]);
+  }
+  snprintf(b + p, sizeof(b) - p, "]}");
+  s_server.send(200, "application/json", b);
+}
+
 void handleNotFound() {
   s_server.send(404, "text/plain", "not found\n");
 }
@@ -116,6 +139,7 @@ void begin() {
   s_server.on("/drive", []() { s_server.send_P(200, "text/html", DRIVE_HTML); });
   s_server.on("/api/state", handleState);
   s_server.on("/api/drive", handleDrive);
+  s_server.on("/api/scan", handleScan);
   s_server.on("/api/cmd", handleCmd);
   s_server.on("/favicon.ico", []() { s_server.send(204); });
   s_server.onNotFound(handleNotFound);

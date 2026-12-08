@@ -228,28 +228,25 @@ void task(void*) {
 
 }  // namespace
 
-/* Scan the bus and report everything that ACKs. Runs only when the IMU
- * init fails, so it costs nothing in the happy path - but turns "no answer
- * on I2C" into an actual diagnosis. */
-void scanBus() {
+/* Scan the bus and report everything that ACKs. Turns "no answer on I2C"
+ * into an actual diagnosis. */
+void printScan() {
   Serial.print("[imu] scanning I2C bus (SDA=");
   Serial.print(PIN_SDA);
   Serial.print(", SCL=");
   Serial.print(PIN_SCL);
   Serial.println(")...");
-  int found = 0;
-  for (uint8_t addr = 1; addr < 127; addr++) {
-    Wire.beginTransmission(addr);
-    if (Wire.endTransmission() == 0) {
-      Serial.printf("[imu]   device at 0x%02X", addr);
-      if (addr == 0x68) Serial.print("  <- MPU6050 (AD0 low)");
-      else if (addr == 0x69) Serial.print("  <- MPU6050 (AD0 high!)");
-      else if (addr == 0x70 || addr == 0x71) Serial.print("  <- MPU6500/9250?");
-      Serial.println();
-      found++;
-    }
+  uint8_t found[8];
+  const int n = imu::scan(found, 8);
+  for (int i = 0; i < n; i++) {
+    const uint8_t addr = found[i];
+    Serial.printf("[imu]   device at 0x%02X", addr);
+    if (addr == 0x68) Serial.print("  <- MPU6050 (AD0 low)");
+    else if (addr == 0x69) Serial.print("  <- MPU6050 (AD0 high!)");
+    else if (addr == 0x70 || addr == 0x71) Serial.print("  <- MPU6500/9250?");
+    Serial.println();
   }
-  if (found == 0) {
+  if (n == 0) {
     Serial.println("[imu]   nothing responded. Check, in this order:");
     Serial.println("[imu]     1. 3V3 and GND actually reaching the module");
     Serial.println("[imu]     2. SDA=GPIO8 / SCL=GPIO9 not swapped");
@@ -262,20 +259,36 @@ void scanBus() {
 
 namespace imu {
 
-bool begin() {
+int scan(uint8_t* out, int max) {
+  int n = 0;
+  for (uint8_t addr = 1; addr < 127; addr++) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) {
+      if (out && n < max) out[n] = addr;
+      n++;
+    }
+  }
+  return n;
+}
+
+bool begin(bool verbose) {
   Wire.begin(PIN_SDA, PIN_SCL, I2C_HZ);
   Wire.setTimeOut(20);
 
-  delay(100);  // MPU6050 power-on time
+  /* Power-on settle only matters on the first attempt; on a retry probe we
+   * do not want to block the web server for 100 ms every two seconds. */
+  delay(verbose ? 100 : 2);
 
   uint8_t who = 0;
   if (!readRegs(R_WHO_AM_I, &who, 1)) {
-    Serial.println("[imu] ERROR: no answer on I2C. Check SDA/SCL/power.");
-    scanBus();
+    if (verbose) {
+      Serial.println("[imu] ERROR: no answer on I2C. Check SDA/SCL/power.");
+      printScan();
+    }
     return false;
   }
   s_whoAmI = who;
-  if (who != 0x68) {
+  if (verbose && who != 0x68) {
     /* 0x68 = MPU6050. 0x70/0x71/0x73 are MPU6500/9250 clones with a
      * compatible register map; anything else is a different chip. */
     Serial.printf("[imu] WARNING: WHO_AM_I = 0x%02X (expected 0x68)\n", who);
