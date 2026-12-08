@@ -1,47 +1,39 @@
 # Wiring
 
-## Power tree
+This matches the build as it is actually cabled: **2S LiPo → two buck
+converters → ESP32-S3 (5 V) and DRV8833 (6 V)**, with an MPU6050 on I2C and
+two TT yellow-gearbox motors on the DRV8833 outputs.
 
 ```
-  2S LiPo 7.4 V ──┬── DRV8833 VM  (+ 100 µF electrolytic across VM/GND)
-                  │
-                  └── Buck 5 V ── ESP32-S3 5V/VIN pin ── (onboard LDO) ── 3V3
-                                                                         │
-                                              MPU6050 VCC (3.3 V) ───────┤
-                                              DRV8833 SLP (nSLEEP) ──────┘
+                                          ┌──────────────┐
+   2S LiPo 7.4 V ──[switch]──┬───────────►│  Buck A 5.0 V│───► ESP32 5V pin
+                             │            └──────┬───────┘
+                             │                   └───► ESP32 GND
+                             │
+                             └───────────►┌──────────────┐
+                                          │  Buck B 6.0 V│───► DRV8833 VM
+                                          └──────┬───────┘
+                                                 └───► DRV8833 GND
+   LiPo (−) ────────────────────────────────┬──► Buck A IN−
+                                             └──► Buck B IN−
 ```
 
-**All grounds must be joined.** The DRV8833, the buck converter, the ESP32-S3
-and the MPU6050 ground pins go to one node. A floating motor ground is the
-single most common reason a balancing robot behaves randomly.
+## 1. Power
 
-* DRV8833 VM range is **2.7 – 10.8 V**. A fully charged 2S pack is 8.4 V,
-  which is fine; a 3S pack is not.
-* `SLP` / `nSLEEP` **must be pulled HIGH**. On most red DRV8833 breakouts it
-  is floating by default and the chip stays in sleep with outputs high-Z.
-  Tie it to 3V3, optionally through 10 kΩ.
-* Add a 0.1 µF ceramic across each motor's terminals if you have them —
-  cheap insurance against brush noise upsetting the IMU.
+| From | To |
+|---|---|
+| LiPo 2S (+) | switch, then **IN+ of Buck A** and **IN+ of Buck B** |
+| LiPo 2S (−) | **IN− of Buck A** and **IN− of Buck B** (common ground) |
+| Buck A OUT+ (set **5.0 V**) | ESP32-S3 **5V** pin |
+| Buck A OUT− | ESP32-S3 **GND** |
+| Buck B OUT+ (set **6.0 V**) | DRV8833 **VM** |
+| Buck B OUT− | DRV8833 **GND** |
 
-## ESP32-S3 ↔ DRV8833
+Both buck outputs share one ground with the ESP32 and the DRV8833. Before
+connecting anything to the ESP32, set both buck outputs **with a multimeter
+and no load** — a buck that powers up at 12 V will kill the S3 instantly.
 
-| DRV8833 | ESP32-S3 | note |
-|---|---|---|
-| AIN1 | GPIO 4 | left wheel, `PIN_L_IN1` |
-| AIN2 | GPIO 5 | left wheel, `PIN_L_IN2` |
-| BIN1 | GPIO 6 | right wheel, `PIN_R_IN1` |
-| BIN2 | GPIO 7 | right wheel, `PIN_R_IN2` |
-| AOUT1/AOUT2 | left motor | polarity decides "forward" |
-| BOUT1/BOUT2 | right motor | mirrored — see notes |
-| VM | 7.4 V battery + | |
-| GND | common ground | |
-| SLP | 3V3 | **required** |
-
-The firmware mirrors the two channels in software, so wire both motors the
-same way (AOUT1→M+, AOUT2→M− on the right, BOUT1→M+, BOUT2→M− on the left)
-and let `MOTOR_L_INVERT` / `MOTOR_R_INVERT` in `config.h` fix the direction.
-
-## ESP32-S3 ↔ MPU6050
+## 2. ESP32-S3 ↔ MPU6050
 
 | MPU6050 | ESP32-S3 |
 |---|---|
@@ -49,25 +41,121 @@ and let `MOTOR_L_INVERT` / `MOTOR_R_INVERT` in `config.h` fix the direction.
 | GND | GND |
 | SDA | GPIO 8 |
 | SCL | GPIO 9 |
-| INT | GPIO 10 |
 | AD0 | GND (address 0x68) |
+| INT | GPIO 10 — **recommended**, see below |
 
-I2C runs at 400 kHz. If you see `[imu] ERROR: no answer on I2C`, that is
-almost always: swapped SDA/SCL, a module that wants 5 V, or missing
-pull-ups. Most MPU6050 breakouts already have 4.7 kΩ pull-ups fitted; if
-yours does not, add them from SDA/SCL to 3V3.
+### About the INT pin
 
-### Mounting
+Your plan leaves INT unconnected. That works, but it changes the timing:
+without INT the IMU task cannot be clocked by the sensor, so it falls back
+to polling and `irq_misses` increments on every sample. The robot still
+runs, but the loop is no longer locked to the sensor's own 500 Hz, which
+shows up as a little extra jitter in the pitch estimate.
 
-* Flat, as high as practical, as close to the axle line as possible.
-* **+X points forward** (the direction the robot drives).
-* **+Z points up.**
-* Soft-mount it (foam tape) — motor vibration is the enemy of an
-  accelerometer-only angle estimate.
-* If the robot drives *away* from a lean instead of into it, you mounted it
-  rotated 180° or the sign is flipped. The fastest fix is `z` (zero
-  setpoint) only if it is a small offset; a full flip needs the axis
-  convention checked in `docs/ARCHITECTURE.md`.
+Wiring one jumper — **MPU6050 INT → GPIO 10** — is a two-minute fix and
+restores the interrupt-driven design the firmware is built around. The
+firmware now prints a warning at boot (`no INT pulse seen → polling`) so
+you can tell which mode you are in without guessing.
+
+## 3. ESP32-S3 ↔ DRV8833
+
+| DRV8833 (breakout silk) | Datasheet | ESP32-S3 / source |
+|---|---|---|
+| AIN1 | AIN1 | GPIO 4 |
+| AIN2 | AIN2 | GPIO 5 |
+| BIN1 | BIN1 | GPIO 6 |
+| BIN2 | BIN2 | GPIO 7 |
+| STBY | nSLEEP | 3V3 |
+| NC | — | leave open |
+| VM | VM | Buck B 6 V |
+| GND | GND | common ground |
+
+`STBY` (nSLEEP) **must be high** or the outputs stay high-impedance and the
+motors never move. Tying it straight to 3V3 is fine; 10 kΩ in series is
+marginally safer.
+
+## 4. DRV8833 ↔ motors
+
+| DRV8833 | Motor |
+|---|---|
+| AO1, AO2 | left motor (2 wires) |
+| BO1, BO2 | right motor (2 wires) |
+
+Wire both motors identically (AO1→M+, AO2→M−, and BO1→M+, BO2→M−). If a
+wheel spins the wrong way, flip `MOTOR_L_INVERT` / `MOTOR_R_INVERT` in
+`include/config.h` rather than re-soldering.
+
+---
+
+## Electrical review — read before powering up
+
+These are the parts of the plan that work on paper but bite in practice.
+
+### 1. Put a bulk capacitor on VM
+
+The DRV8833 is a switching H-bridge. Every direction change and every PWM
+edge pushes and pulls current in pulses. A **buck converter cannot sink
+current** — if the motor's back-EMF tries to push energy back into VM, the
+buck's output voltage rises, because there is nowhere for that charge to go.
+
+Add **≥ 470 µF low-ESR electrolytic across VM and GND**, as close to the
+DRV8833 as possible, plus a 0.1 µF ceramic. The cap absorbs the regen
+spikes that would otherwise over-voltage the buck or trip it into
+protection. This is the single most important addition to your list.
+
+### 2. Buck B must supply real current
+
+Two TT motors at 6 V pull roughly **1.2–1.5 A each under load**, and stall
+current is higher. Size Buck B for **≥ 3 A continuous**. A 2 A module will
+brown out VM the moment the robot corrects hard, and a brown-out on VM
+looks exactly like a control bug — the robot sags, the PID fights it, and
+the wheels stutter.
+
+### 3. Star-ground at the battery
+
+Motor current is pulsed and can be amperes. If it shares a wire with the
+ESP32's ground return, every pulse becomes a voltage step on the S3's
+ground and you get random resets or I2C glitches. Bring **all grounds to
+one node near the battery** (or at least a thick common bus), with the
+motor return and the logic return as separate branches meeting there.
+
+### 4. No fuse, no reverse-polarity protection
+
+The plan goes straight from the LiPo to a switch and the bucks. A LiPo can
+deliver tens of amps into a short, and a reversed pack destroys everything.
+
+* Inline **fuse** on the pack positive (5–10 A slow-blow is plenty here).
+* A **P-MOSFET reverse-polarity guard** or a polarized connector (XT30/XT60
+  with a keyed shell) costs almost nothing.
+
+### 5. The pack can be over-discharged
+
+`PIN_VBAT` (GPIO 1) exists in `config.h` but is **not wired and not read**.
+Nothing stops the robot running a 2S pack below 3.0 V/cell, which
+permanently damages it. Either:
+
+* add a **2:1 divider from LiPo+ to GPIO 1** and enable the sense code, or
+* use a pack with a **built-in BMS/low-voltage cutoff**, or
+* at minimum, stop flying when the robot gets sluggish and put it on a
+  balance charger.
+
+### 6. 6 V VM means less authority
+
+The DRV8833 accepts 2.7–10.8 V, so 6 V is legal. But torque scales with
+voltage. A 2S pack straight to VM (7.4–8.4 V) gives noticeably more
+corrective authority. If the robot feels weak or the PID saturates on
+small disturbances, **raise VM toward 8.4 V** (feed VM from the pack through
+the switch, and keep Buck B only for logic if you prefer). If you stay at
+6 V, expect to raise `PID_KP` / `PID_KI` from the defaults.
+
+### 7. Do not power Buck A and USB at the same time
+
+Back-feeding the 5 V rail from USB while Buck A is also driving it can
+damage either the buck or the S3's regulator. Flash and test over USB with
+**Buck A disconnected**, or with the switch off. When running on battery,
+USB should be unplugged.
+
+---
 
 ## Encoders (when you add them)
 
@@ -91,12 +179,23 @@ the yellow gearbox is usually 1:48).
 
 | GPIO | use | safe on S3? |
 |---|---|---|
-| 1 | battery sense (ADC1_CH0) | yes |
-| 4–7 | motor PWM | yes |
-| 8–9 | I2C | yes |
-| 10 | IMU INT | yes |
+| 1 | battery sense (ADC1_CH0) — **not wired** | yes |
+| 4–7 | motor PWM → DRV8833 AIN1/2, BIN1/2 | yes |
+| 8–9 | I2C → MPU6050 SDA/SCL | yes |
+| 10 | IMU INT (recommended) | yes |
 | 11–14 | encoders (spare) | yes |
 | 48 | onboard LED | yes |
 
 Avoided on purpose: 0/3/45/46 (strapping), 19/20 (native USB), 26–37
 (flash + PSRAM on modules with octal PSRAM).
+
+## Quick bring-up order
+
+1. Set both bucks with no load; verify 5.0 V and 6.0 V on a meter.
+2. Power only the ESP32 (Buck A). Confirm it boots and the serial log shows
+   the MPU6050's `WHO_AM_I=0x68`.
+3. With motors still disconnected, watch `pitch` on the dashboard and tilt
+   the board by hand: it should track smoothly and settle near 0.
+4. Connect Buck B and the motors **with the robot propped up** (wheels off
+   the ground). Arm it and confirm both wheels respond to a small tilt.
+5. Only then put it on the floor, hold it upright, and arm it.

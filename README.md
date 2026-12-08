@@ -160,7 +160,7 @@ pitch:1.23,rate:-2.1,sp:0.00,out:0.043,L:0.03,R:0.05,jitter:84,hz:249.8
 | | core | task | priority | rate | job |
 |---|---|---|---|---|---|
 | **input** | 1 | `imu` | 6 | 500 Hz | I2C burst read, complementary filter, publish |
-| **output** | 0 | `control` | 20 | 250 Hz | PID, yaw damping, PWM to DRV8833 |
+| **output** | 0 | `control` | 20 | 250 Hz | PID, yaw-rate tracking, PWM to DRV8833 |
 | housekeeping | 1 | `loop()` | 1 | 25 Hz + web | console, telemetry, HTTP |
 
 The S3 only has core 0 and core 1, so "core 2 = output" is core 0 in code —
@@ -171,13 +171,15 @@ see `CORE_OUTPUT` in `include/config.h`.
 * **MPU6050 INT → GPIO 10.** The chip raises a 50 µs data-ready pulse at
   every sample. The ISR does exactly one thing: `vTaskNotifyGiveFromISR()`
   on the IMU task. No I2C inside the ISR, no flag polling, no timer drift —
-  the sample rate *is* the chip's sample rate.
+  the sample rate *is* the chip's sample rate. This wire is optional (the
+  firmware polls without it), but leaving it off costs sample-rate accuracy.
 * **PCNT quadrature (optional).** Once you solder the encoder headers,
   flip `ENCODER_ENABLED` to 1. Quadrature decoding then happens entirely in
   silicon with zero CPU cost and zero missed edges.
-* **Timeouts everywhere.** If the interrupt stops, the IMU task falls back
-  to a 5 ms poll; if the IMU task stops, the control task sees a stale
-  timestamp and cuts the motors.
+* **Timeouts everywhere.** If the interrupt stops (or INT is not wired), the
+  IMU task falls back to polling on a 3-sample-period timeout and prints a
+  `no INT pulse seen` warning; if the IMU task stops, the control task sees a
+  stale timestamp and cuts the motors.
 
 ## Safety behaviour
 

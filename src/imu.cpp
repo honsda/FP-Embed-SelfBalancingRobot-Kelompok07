@@ -60,6 +60,16 @@ uint32_t s_seq    = 0;
 uint32_t s_misses = 0;
 uint8_t  s_whoAmI = 0;
 
+/* Set by the ISR the first time INT actually pulses. If it is still false
+ * after calibration, the INT wire is missing and we are polling. */
+volatile bool s_irqSeen = false;
+
+/* Safety-net timeout for the data-ready wait: three sample periods, so a
+ * single lost pulse does not stall the loop, but a dead INT line still
+ * falls back to polling instead of hanging forever. */
+constexpr uint32_t kSampleMs = 1000u / (uint32_t)IMU_SAMPLE_HZ;
+constexpr TickType_t kWaitTicks = pdMS_TO_TICKS(kSampleMs * 3u + 1u);
+
 /* ----------------------------- I2C ----------------------------- */
 
 bool writeReg(uint8_t reg, uint8_t val) {
@@ -93,6 +103,7 @@ bool readRaw(Raw& r) {
 /* --------------------------- ISR --------------------------- */
 
 void IRAM_ATTR onDataReady() {
+  s_irqSeen = true;
   BaseType_t woken = pdFALSE;
   if (s_task) vTaskNotifyGiveFromISR(s_task, &woken);
   portYIELD_FROM_ISR(woken);
@@ -166,7 +177,7 @@ void task(void*) {
 
     /* Blocked on the data-ready IRQ. The timeout is only a safety net for
      * a dead INT line - we still sample, just at a lower rate. */
-    if (xTaskNotifyWait(0, 0, nullptr, pdMS_TO_TICKS(5)) != pdTRUE) {
+    if (xTaskNotifyWait(0, 0, nullptr, kWaitTicks) != pdTRUE) {
       s_misses++;
     }
 
@@ -290,6 +301,13 @@ void printInfo() {
                 (unsigned long)s_misses);
   Serial.printf("[imu] pitch=%+.2f deg  rate=%+.1f dps  seq=%lu\n",
                 st.pitch, st.pitchRate, (unsigned long)st.seq);
+
+  if (!s_irqSeen) {
+    Serial.println("[imu] WARN: no INT pulse seen - is GPIO10 wired to the "
+                   "MPU6050 INT pin?");
+    Serial.println("[imu]       running in POLLING mode (still works, but "
+                   "sampling is not locked to the sensor)");
+  }
 }
 
 }  // namespace imu

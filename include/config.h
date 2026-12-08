@@ -40,7 +40,11 @@
 #define PIN_SCL        9
 #define I2C_HZ         400000
 #define IMU_ADDR       0x68
-#define PIN_IMU_INT    10          // MPU6050 INT -> data-ready pulse
+#define PIN_IMU_INT    10          // MPU6050 INT -> data-ready pulse.
+                                   // Strongly recommended: without it the IMU
+                                   // task falls back to polling (samples still
+                                   // arrive, but not locked to the sensor and
+                                   // irq_misses climbs every loop).
 
 #define IMU_SAMPLE_HZ  500         // 1000 Hz / (1 + SMPLRT_DIV)
 #define IMU_LPF_TAU_S  0.35f       // complementary filter time constant
@@ -48,6 +52,12 @@
 
 /* ---------------------------------------------------------------------
  *  DRV8833  (nSLEEP must be tied to 3V3 - see docs/WIRING.md)
+ *
+ *  VM is expected to be 6 V from a dedicated buck. That is inside the
+ *  DRV8833's 2.7-10.8 V range, but it is on the low side for a balancing
+ *  bot: less voltage headroom means less torque authority, so the PID
+ *  gains below may need to go up. Running VM straight off the 2S pack
+ *  (7.4-8.4 V) gives noticeably more punch if the pack can take it.
  * ------------------------------------------------------------------- */
 #define PIN_L_IN1     4
 #define PIN_L_IN2     5
@@ -114,7 +124,9 @@ constexpr float IMU_YAW_SIGN = 1.0f;   // flip to -1.0f if it spins by itself
  *  MISC
  * ------------------------------------------------------------------- */
 #define PIN_LED   48               // DevKitC-1 v1.0. Some clones use 38.
-#define PIN_VBAT  1                // ADC1_CH0, through a 2:1 divider
+#define PIN_VBAT  1                // ADC1_CH0, through a 2:1 divider.
+                                   // NOT WIRED / NOT USED by default - see
+                                   // docs/WIRING.md before trusting the pack.
 #define TELEMETRY_HZ 25
 
 /* ---------------------------------------------------------------------
