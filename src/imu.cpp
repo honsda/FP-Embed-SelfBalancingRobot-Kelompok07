@@ -226,6 +226,36 @@ void task(void*) {
 
 }  // namespace
 
+/* Scan the bus and report everything that ACKs. Runs only when the IMU
+ * init fails, so it costs nothing in the happy path - but turns "no answer
+ * on I2C" into an actual diagnosis. */
+void scanBus() {
+  Serial.print("[imu] scanning I2C bus (SDA=");
+  Serial.print(PIN_SDA);
+  Serial.print(", SCL=");
+  Serial.print(PIN_SCL);
+  Serial.println(")...");
+  int found = 0;
+  for (uint8_t addr = 1; addr < 127; addr++) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) {
+      Serial.printf("[imu]   device at 0x%02X", addr);
+      if (addr == 0x68) Serial.print("  <- MPU6050 (AD0 low)");
+      else if (addr == 0x69) Serial.print("  <- MPU6050 (AD0 high!)");
+      else if (addr == 0x70 || addr == 0x71) Serial.print("  <- MPU6500/9250?");
+      Serial.println();
+      found++;
+    }
+  }
+  if (found == 0) {
+    Serial.println("[imu]   nothing responded. Check, in this order:");
+    Serial.println("[imu]     1. 3V3 and GND actually reaching the module");
+    Serial.println("[imu]     2. SDA=GPIO8 / SCL=GPIO9 not swapped");
+    Serial.println("[imu]     3. AD0 tied to GND (else address is 0x69)");
+    Serial.println("[imu]     4. 4.7k pull-ups on SDA/SCL (many boards lack them)");
+  }
+}
+
 /* ============================ public ============================ */
 
 namespace imu {
@@ -239,6 +269,7 @@ bool begin() {
   uint8_t who = 0;
   if (!readRegs(R_WHO_AM_I, &who, 1)) {
     Serial.println("[imu] ERROR: no answer on I2C. Check SDA/SCL/power.");
+    scanBus();
     return false;
   }
   s_whoAmI = who;
