@@ -130,7 +130,16 @@
         jitter: SIM.jitter,
         hz:     249 + Math.random() * 0.9,
         up:     Math.floor((Date.now() - SIM.boot) / 1000),
-        rc:     (Date.now() - SIM.lastRc) < 400
+        rc:     (Date.now() - SIM.lastRc) < 400,
+        ax:     +( 0.03 * Math.sin(SIM.t) + (Math.random()-0.5) * 0.01).toFixed(3),
+        ay:     +(-0.02 + 0.01 * Math.sin(SIM.t * 0.7)).toFixed(3),
+        az:     +( 0.99 + 0.01 * Math.sin(SIM.t * 1.3)).toFixed(3),
+        gx:     +((Math.random()-0.5) * 1.2).toFixed(2),
+        gy:     +SIM.rate.toFixed(2),
+        gz:     +(SIM.mode === 'ARMED' ? Math.sin(SIM.t * 0.6) * 12 : 0.2).toFixed(2),
+        roll:   +(0.3 * Math.sin(SIM.t * 0.9)).toFixed(2),
+        yaw:    +(SIM.mode === 'ARMED' ? Math.sin(SIM.t * 0.6) * 12 : 0.2).toFixed(2),
+        imu_dt: +(2.0 + Math.random() * 0.15).toFixed(3)
       }), 'application/json');
     }
 

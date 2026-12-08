@@ -42,13 +42,16 @@ String stateJson() {
   float kp, ki, kd;
   control::gains(&kp, &ki, &kd);
 
-  char b[384];
+  char b[640];
   snprintf(b, sizeof(b),
            "{\"mode\":\"%s\",\"pitch\":%.2f,\"rate\":%.1f,\"sp\":%.2f,"
            "\"out\":%.3f,\"l\":%.3f,\"r\":%.3f,"
            "\"kp\":%.3f,\"ki\":%.3f,\"kd\":%.4f,"
            "\"loops\":%lu,\"faults\":%lu,\"seq\":%lu,"
-           "\"jitter\":%lu,\"hz\":%.1f,\"up\":%lu,\"rc\":%s}",
+           "\"jitter\":%lu,\"hz\":%.1f,\"up\":%lu,\"rc\":%s,"
+           "\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,"
+           "\"gx\":%.2f,\"gy\":%.2f,\"gz\":%.2f,"
+           "\"roll\":%.2f,\"yaw\":%.2f,\"imu_dt\":%.3f}",
            modeName(shared::mode()), m.pitch, m.pitchRate,
            control::setpoint(), d.pidOut, d.throttleL, d.throttleR,
            kp, ki, kd,
@@ -56,7 +59,10 @@ String stateJson() {
            (unsigned long)m.seq,
            (unsigned long)control::jitterUs(), control::loopHz(),
            (unsigned long)(millis() / 1000UL),
-           control::rcActive() ? "true" : "false");
+           control::rcActive() ? "true" : "false",
+           m.ax, m.ay, m.az,
+           m.gx, m.gy, m.gz,
+           m.roll, m.yawRate, m.dt * 1000.0f);
   return String(b);
 }
 

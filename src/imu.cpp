@@ -216,6 +216,8 @@ void task(void*) {
     st.pitchRate = gy;
     st.roll      = s_roll;
     st.yawRate   = gz;
+    st.ax = ax; st.ay = ay; st.az = az;
+    st.gx = gx; st.gy = gy; st.gz = gz;
     st.dt        = dt;
     st.seq       = ++s_seq;
     st.t_us      = now;

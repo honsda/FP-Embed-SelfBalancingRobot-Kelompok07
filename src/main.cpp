@@ -45,8 +45,15 @@ void setup() {
   control::begin();  // motors go to coast immediately
 
   if (!imu::begin()) {
-    Serial.println("!! IMU init failed - halting with motors coasting.");
-    while (true) delay(1000);
+    /* Do not halt: bring up the dashboard anyway. With no IMU there is no
+     * balance loop and the motors stay coasting, but you can still open the
+     * web page, see mode=FAILSAFE and the boot log, and re-check wiring. */
+    Serial.println("!! IMU init failed - motors stay coasting.");
+    shared::setMode(BotMode::FAILSAFE);
+    telemetry::begin();
+    webui::begin();
+    Serial.println("[boot] DEGRADED: no IMU. Fix I2C wiring, then reset.");
+    return;
   }
 
   /* The IMU task calibrates the gyro before it publishes anything, so

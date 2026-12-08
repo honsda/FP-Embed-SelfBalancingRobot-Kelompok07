@@ -28,6 +28,8 @@ struct ImuState {
   float    pitchRate;  // deg/s, + = tipping forward
   float    roll;       // deg
   float    yawRate;    // deg/s
+  float    ax, ay, az; // g, accelerometer (sensor frame)
+  float    gx, gy, gz; // deg/s, bias-corrected gyro
   float    dt;         // s, time since previous sample
   uint32_t seq;
   int64_t  t_us;

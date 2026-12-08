@@ -52,6 +52,13 @@ static const char DASHBOARD_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
   .track .needle{position:absolute;top:-2px;width:4px;height:14px;border-radius:2px;
     background:var(--acc);transition:left .09s linear;left:50%}
   canvas{width:100%;height:120px;display:block}
+  .imu{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:14px 20px}
+  .axis b{font-size:19px;font-weight:600;font-variant-numeric:tabular-nums}
+  .axis b small{font-size:11px;color:var(--dim);margin-left:3px;font-weight:400}
+  .bar{position:relative;height:5px;border-radius:99px;background:var(--panel2);
+    margin-top:5px;overflow:hidden}
+  .bar span{position:absolute;top:0;bottom:0;left:50%;width:0;background:var(--acc);
+    border-radius:99px;transition:left .09s linear,width .09s linear}
   .stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(92px,1fr));gap:12px}
   .stat b{display:block;font-size:17px;font-weight:600;font-variant-numeric:tabular-nums}
   .stat.jit b.hot{color:var(--warn)}
@@ -112,6 +119,36 @@ static const char DASHBOARD_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
   <section class="card wide">
     <div class="k">PITCH &mdash; last 24 s</div>
     <canvas id="scope"></canvas>
+  </section>
+
+  <section class="card wide">
+    <div class="k">IMU &mdash; RAW AXES</div>
+    <div class="imu">
+      <div class="axis"><span class="k">ACCEL X</span>
+        <b id="ax">0.00<small>g</small></b>
+        <div class="bar"><span id="bax"></span></div></div>
+      <div class="axis"><span class="k">ACCEL Y</span>
+        <b id="ay">0.00<small>g</small></b>
+        <div class="bar"><span id="bay"></span></div></div>
+      <div class="axis"><span class="k">ACCEL Z</span>
+        <b id="az">0.00<small>g</small></b>
+        <div class="bar"><span id="baz"></span></div></div>
+      <div class="axis"><span class="k">GYRO X</span>
+        <b id="gx">0.0<small>&deg;/s</small></b>
+        <div class="bar"><span id="bgx"></span></div></div>
+      <div class="axis"><span class="k">GYRO Y</span>
+        <b id="gy">0.0<small>&deg;/s</small></b>
+        <div class="bar"><span id="bgy"></span></div></div>
+      <div class="axis"><span class="k">GYRO Z</span>
+        <b id="gz">0.0<small>&deg;/s</small></b>
+        <div class="bar"><span id="bgz"></span></div></div>
+    </div>
+    <div class="stats" style="margin-top:16px">
+      <div class="stat"><span class="k">ROLL</span><b id="roll">0.0&deg;</b></div>
+      <div class="stat"><span class="k">YAW RATE</span><b id="yaw">0.0&deg;/s</b></div>
+      <div class="stat"><span class="k">SAMPLE</span><b id="sdt">0.0ms</b></div>
+      <div class="stat"><span class="k">SEQ</span><b id="seq">0</b></div>
+    </div>
   </section>
 
   <section class="card">
@@ -200,6 +237,16 @@ function killWifi(){
   send("x");
 }
 
+function axis(id, bar, value, full, dec, unit){
+  const v = Number(value);
+  const el = $(id), b = $(bar);
+  if(!isFinite(v)){ el.innerHTML = "&mdash;"; b.style.width = "0"; return; }
+  el.innerHTML = (v < 0 ? "" : "+") + v.toFixed(dec) + "<small>" + unit + "</small>";
+  const f = Math.max(-1, Math.min(1, v / full));
+  b.style.left  = (50 + Math.min(0, f) * 50) + "%";
+  b.style.width = (Math.abs(f) * 50) + "%";
+}
+
 function render(s){
   $("pitch").innerHTML = (s.pitch < 0 ? "" : "+") + s.pitch.toFixed(2) + "<span>&deg;</span>";
   $("rate").innerHTML  = (s.rate < 0 ? "" : "+") + s.rate.toFixed(1) + "&deg;/s";
@@ -210,6 +257,17 @@ function render(s){
 
   const p = Math.max(-45, Math.min(45, s.pitch));
   $("needle").style.left = (50 + p * (50 / 45)) + "%";
+
+  axis("ax", "bax", s.ax, 2, 2, "g");
+  axis("ay", "bay", s.ay, 2, 2, "g");
+  axis("az", "baz", s.az, 2, 2, "g");
+  axis("gx", "bgx", s.gx, 250, 1, "&deg;/s");
+  axis("gy", "bgy", s.gy, 250, 1, "&deg;/s");
+  axis("gz", "bgz", s.gz, 250, 1, "&deg;/s");
+  $("roll").innerHTML = (s.roll < 0 ? "" : "+") + s.roll.toFixed(1) + "&deg;";
+  $("yaw").innerHTML  = (s.yaw < 0 ? "" : "+") + s.yaw.toFixed(1) + "&deg;/s";
+  $("sdt").innerHTML  = s.imu_dt.toFixed(1) + "ms";
+  $("seq").textContent = s.seq;
 
   $("hz").textContent     = s.hz.toFixed(0);
   $("jit").textContent    = s.jitter + "us";
