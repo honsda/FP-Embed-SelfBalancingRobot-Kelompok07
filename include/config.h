@@ -1,0 +1,134 @@
+#pragma once
+#include <Arduino.h>
+
+/* =====================================================================
+ *  BalanceBot - build-time configuration
+ *  ESP32-S3 | MPU6050 | DRV8833 | TT gearbox
+ *
+ *  A note on the driver: "DVR8888" is not a real part number. This build
+ *  targets the DRV8833 dual H-bridge (IN1/IN2 per channel, 3.3 V logic).
+ *  Swapping to TB6612/DRV8848 later only touches src/motor.cpp.
+ * ===================================================================== */
+
+#define FW_NAME    "BalanceBot-S3"
+#define FW_VERSION "0.2.0"
+
+/* ---------------------------------------------------------------------
+ *  CORE MAP
+ *  The S3 has two cores. Arduino's setup()/loop() run on core 1 (APP).
+ *  Requested split:  "Core 1 -> input",  "Core 2 -> output".
+ *  The S3 numbers its second core 0 (PRO), hence CORE_OUTPUT == 0.
+ * ------------------------------------------------------------------- */
+#define CORE_INPUT   1
+#define CORE_OUTPUT  0
+
+#define PRIO_IMU      6
+/* Control sits ABOVE lwIP (18) so a TCP burst cannot delay a 4 ms tick,
+ * but BELOW the Wi-Fi driver (23) so beacons still get serviced.
+ * When the dashboard is on, this is the only task that competes with the
+ * network stack - and it never shares a core with the IMU task. */
+#define PRIO_CONTROL  20
+#define STACK_IMU     4096
+#define STACK_CONTROL 3072
+
+/* ---------------------------------------------------------------------
+ *  I2C / MPU6050
+ *  Pins chosen to avoid the S3 strapping pins (0, 3, 45, 46), the
+ *  native-USB pins (19, 20) and the flash/PSRAM pins (26..37).
+ * ------------------------------------------------------------------- */
+#define PIN_SDA        8
+#define PIN_SCL        9
+#define I2C_HZ         400000
+#define IMU_ADDR       0x68
+#define PIN_IMU_INT    10          // MPU6050 INT -> data-ready pulse
+
+#define IMU_SAMPLE_HZ  500         // 1000 Hz / (1 + SMPLRT_DIV)
+#define IMU_LPF_TAU_S  0.35f       // complementary filter time constant
+#define IMU_TIMEOUT_US 30000       // no sample for 30 ms => failsafe
+
+/* ---------------------------------------------------------------------
+ *  DRV8833  (nSLEEP must be tied to 3V3 - see docs/WIRING.md)
+ * ------------------------------------------------------------------- */
+#define PIN_L_IN1     4
+#define PIN_L_IN2     5
+#define PIN_R_IN1     6
+#define PIN_R_IN2     7
+
+#define PWM_HZ        20000
+#define PWM_BITS      10           // 0..1023
+
+#define MOTOR_DEADBAND   0.03f     // below this, treat as "stop"
+#define MOTOR_KICK       0.10f     // minimum duty once moving (stiction)
+#define MOTOR_SLEW_PER_S 8.0f      // duty units per second
+
+constexpr bool MOTOR_L_INVERT = false;   // flip if a wheel runs backwards
+constexpr bool MOTOR_R_INVERT = false;
+
+/* ---------------------------------------------------------------------
+ *  ENCODERS - optional, not fitted yet.
+ *  Set ENCODER_ENABLED to 1 after soldering the 6-pin headers.
+ * ------------------------------------------------------------------- */
+#define ENCODER_ENABLED 0
+#define PIN_ENC_L_A   11
+#define PIN_ENC_L_B   12
+#define PIN_ENC_R_A   13
+#define PIN_ENC_R_B   14
+#define ENC_PPR       11           // TT motor: 11 poles per motor rev
+#define ENC_GEAR      48           // yellow gearbox ratio (verify yours)
+
+/* ---------------------------------------------------------------------
+ *  CONTROL
+ *  Gains are a starting point for a ~1 kg bot on 7.4 V. Tune with
+ *  Ki = Kd = 0 first - see docs/ARCHITECTURE.md.
+ * ------------------------------------------------------------------- */
+#define CONTROL_HZ        250      // must divide 1000 evenly
+#define PID_KP            0.30f    // throttle per degree of tilt
+#define PID_KI            1.20f    // throttle per deg*s
+#define PID_KD            0.0060f  // throttle per deg/s (acts on gyro)
+#define PID_I_LIMIT       0.35f
+#define TURN_KP           0.0040f  // yaw damping, throttle per deg/s
+
+#define TILT_CUTOFF_DEG   45.0f    // beyond this: disarm + coast
+#define ARM_TILT_DEG      10.0f    // only arm when near upright
+#define ARM_RATE_DPS      60.0f
+#define CALIB_SAMPLES     800      // gyro bias averaging (1.6 s @ 500 Hz)
+#define CALIB_MAX_SPREAD  4.0f     // dps; more motion => calibration fails
+
+/* ---------------------------------------------------------------------
+ *  REMOTE CONTROL (dashboard joystick)
+ *
+ *  The stick does NOT drive the motors directly. Pushing it changes the
+ *  pitch setpoint (lean => accelerate) and the yaw-rate target, which is
+ *  how a balancing robot is actually steered. Both are slewed and both
+ *  are watchdog'd: stop sending and the robot settles back upright.
+ * ------------------------------------------------------------------- */
+#define RC_TIMEOUT_MS     400      // no command for this long => motion -> 0
+#define RC_MAX_LEAN_DEG   6.0f     // full stick forward
+#define RC_MAX_YAW_DPS    140.0f   // full stick sideways
+#define RC_LEAN_SLEW_DPS  25.0f    // command ramp, keeps the setpoint smooth
+#define RC_YAW_SLEW_DPS   600.0f
+
+constexpr float IMU_YAW_SIGN = 1.0f;   // flip to -1.0f if it spins by itself
+
+/* ---------------------------------------------------------------------
+ *  MISC
+ * ------------------------------------------------------------------- */
+#define PIN_LED   48               // DevKitC-1 v1.0. Some clones use 38.
+#define PIN_VBAT  1                // ADC1_CH0, through a 2:1 divider
+#define TELEMETRY_HZ 25
+
+/* ---------------------------------------------------------------------
+ *  DASHBOARD
+ *  The ESP32 runs its own access point, so no router and no phone setup:
+ *  join "BalanceBot" and open http://192.168.4.1 (or balancebot.local).
+ *
+ *  Set WEB_ENABLED to 0 for "race mode". The Wi-Fi driver runs on core 0
+ *  at priority 23 and WILL occasionally preempt the control loop; the
+ *  dashboard exposes the resulting jitter so you can see it.
+ * ------------------------------------------------------------------- */
+#define WEB_ENABLED   1
+#define WIFI_SSID     "BalanceBot"
+#define WIFI_PASS     "balance123"      // must be >= 8 chars
+#define WEB_PORT      80
+#define WEB_MDNS      1                 // balancebot.local (adds a low-prio task)
+#define WEB_MDNS_HOST "balancebot"

@@ -1,0 +1,295 @@
+#include "imu.h"
+
+#include <Wire.h>
+#include <esp_timer.h>
+#include <math.h>
+
+#include "config.h"
+#include "pid.h"  // clampf()
+#include "state.h"
+
+/* =====================================================================
+ *  MPU6050 over raw I2C.
+ *
+ *  Why not a library: we need a specific sample rate, a specific DLPF,
+ *  and the data-ready interrupt. Doing it by hand is ~40 lines and keeps
+ *  the 500 Hz path predictable.
+ *
+ *  Axis convention (see docs/WIRING.md):
+ *     +X  forward (direction of travel)
+ *     +Y  left
+ *     +Z  up
+ *     pitch = rotation about Y, + = nose up
+ *     roll  = rotation about X
+ * ===================================================================== */
+
+namespace {
+
+/* ---------------- register map (only what we touch) ---------------- */
+constexpr uint8_t R_SMPLRT_DIV   = 0x19;
+constexpr uint8_t R_CONFIG       = 0x1A;
+constexpr uint8_t R_GYRO_CONFIG  = 0x1B;
+constexpr uint8_t R_ACCEL_CONFIG = 0x1C;
+constexpr uint8_t R_INT_PIN_CFG  = 0x37;
+constexpr uint8_t R_INT_ENABLE   = 0x38;
+constexpr uint8_t R_ACCEL_XOUT_H = 0x3B;
+constexpr uint8_t R_PWR_MGMT_1   = 0x6B;
+constexpr uint8_t R_WHO_AM_I     = 0x75;
+
+constexpr float ACCEL_LSB_PER_G  = 8192.0f;  // AFS_SEL = 1  (+-4 g)
+constexpr float GYRO_LSB_PER_DPS = 65.5f;    // FS_SEL  = 1  (+-500 dps)
+
+struct Raw {
+  int16_t ax, ay, az, gx, gy, gz;
+};
+
+TaskHandle_t  s_task  = nullptr;
+volatile bool s_ready = false;
+
+volatile bool s_calibReq = false;
+volatile bool s_zeroReq  = false;
+
+float s_bias[3]   = {0, 0, 0};  // gyro bias, dps, x/y/z
+float s_pitchZero = 0.0f;
+
+float s_pitch  = 0.0f;
+float s_roll   = 0.0f;
+float s_lastDt = 0.001f;
+
+uint32_t s_seq    = 0;
+uint32_t s_misses = 0;
+uint8_t  s_whoAmI = 0;
+
+/* ----------------------------- I2C ----------------------------- */
+
+bool writeReg(uint8_t reg, uint8_t val) {
+  Wire.beginTransmission(IMU_ADDR);
+  Wire.write(reg);
+  Wire.write(val);
+  return Wire.endTransmission() == 0;
+}
+
+bool readRegs(uint8_t reg, uint8_t* dst, size_t n) {
+  Wire.beginTransmission(IMU_ADDR);
+  Wire.write(reg);
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom((uint8_t)IMU_ADDR, (uint8_t)n) != n) return false;
+  for (size_t i = 0; i < n; i++) dst[i] = (uint8_t)Wire.read();
+  return true;
+}
+
+bool readRaw(Raw& r) {
+  uint8_t b[14];
+  if (!readRegs(R_ACCEL_XOUT_H, b, sizeof(b))) return false;
+  r.ax = (int16_t)((b[0] << 8) | b[1]);
+  r.ay = (int16_t)((b[2] << 8) | b[3]);
+  r.az = (int16_t)((b[4] << 8) | b[5]);
+  r.gx = (int16_t)((b[8] << 8) | b[9]);
+  r.gy = (int16_t)((b[10] << 8) | b[11]);
+  r.gz = (int16_t)((b[12] << 8) | b[13]);
+  return true;
+}
+
+/* --------------------------- ISR --------------------------- */
+
+void IRAM_ATTR onDataReady() {
+  BaseType_t woken = pdFALSE;
+  if (s_task) vTaskNotifyGiveFromISR(s_task, &woken);
+  portYIELD_FROM_ISR(woken);
+}
+
+/* ---------------------- calibration ---------------------- */
+
+bool calibrateGyro() {
+  shared::setMode(BotMode::CALIBRATING);
+
+  double sum[3] = {0, 0, 0};
+  float  lo[3]  = {9999, 9999, 9999};
+  float  hi[3]  = {-9999, -9999, -9999};
+  int    n = 0;
+  int    attempt = 0;
+
+  while (n < CALIB_SAMPLES && attempt < CALIB_SAMPLES * 4) {
+    attempt++;
+    xTaskNotifyWait(0, 0, nullptr, pdMS_TO_TICKS(10));
+
+    Raw r;
+    if (!readRaw(r)) continue;
+
+    const float v[3] = {r.gx / GYRO_LSB_PER_DPS,
+                        r.gy / GYRO_LSB_PER_DPS,
+                        r.gz / GYRO_LSB_PER_DPS};
+    for (int i = 0; i < 3; i++) {
+      sum[i] += v[i];
+      if (v[i] < lo[i]) lo[i] = v[i];
+      if (v[i] > hi[i]) hi[i] = v[i];
+    }
+    n++;
+  }
+
+  if (n == 0) return false;
+
+  bool still = true;
+  for (int i = 0; i < 3; i++) {
+    if ((hi[i] - lo[i]) > CALIB_MAX_SPREAD) still = false;
+    s_bias[i] = (float)(sum[i] / n);
+  }
+
+  /* Seed the filter from the accelerometer so we do not have to wait for
+   * the complementary filter to converge. */
+  Raw r;
+  if (readRaw(r)) {
+    const float ax = r.ax / ACCEL_LSB_PER_G;
+    const float ay = r.ay / ACCEL_LSB_PER_G;
+    const float az = r.az / ACCEL_LSB_PER_G;
+    s_pitch = atan2f(-ax, sqrtf(ay * ay + az * az)) * RAD_TO_DEG;
+    s_roll  = atan2f(ay, az) * RAD_TO_DEG;
+  }
+
+  Serial.printf("[imu] gyro bias  x=%+.2f  y=%+.2f  z=%+.2f dps  (%s)\n",
+                s_bias[0], s_bias[1], s_bias[2], still ? "still" : "MOVED!");
+  return still;
+}
+
+/* ------------------------ task body ------------------------ */
+
+void task(void*) {
+  calibrateGyro();
+  s_ready = true;
+  if (shared::mode() == BotMode::CALIBRATING) shared::setMode(BotMode::DISARMED);
+
+  int64_t prev = esp_timer_get_time();
+
+  for (;;) {
+    if (s_calibReq) { s_calibReq = false; calibrateGyro(); }
+    if (s_zeroReq)  { s_zeroReq = false; s_pitchZero = s_pitch; }
+
+    /* Blocked on the data-ready IRQ. The timeout is only a safety net for
+     * a dead INT line - we still sample, just at a lower rate. */
+    if (xTaskNotifyWait(0, 0, nullptr, pdMS_TO_TICKS(5)) != pdTRUE) {
+      s_misses++;
+    }
+
+    Raw r;
+    if (!readRaw(r)) {
+      /* I2C hiccup: leave prev alone so dt stays sane. */
+      vTaskDelay(1);
+      continue;
+    }
+
+    const int64_t now = esp_timer_get_time();
+    float dt = (float)(now - prev) * 1e-6f;
+    prev = now;
+    dt = clampf(dt, 0.0002f, 0.02f);
+    s_lastDt = dt;
+
+    const float ax = r.ax / ACCEL_LSB_PER_G;
+    const float ay = r.ay / ACCEL_LSB_PER_G;
+    const float az = r.az / ACCEL_LSB_PER_G;
+
+    const float gx = r.gx / GYRO_LSB_PER_DPS - s_bias[0];
+    const float gy = r.gy / GYRO_LSB_PER_DPS - s_bias[1];
+    const float gz = r.gz / GYRO_LSB_PER_DPS - s_bias[2];
+
+    const float accPitch = atan2f(-ax, sqrtf(ay * ay + az * az)) * RAD_TO_DEG;
+    const float accRoll  = atan2f(ay, az) * RAD_TO_DEG;
+
+    /* Complementary filter: trust the gyro over the short term, let the
+     * accelerometer pull out the drift over IMU_LPF_TAU_S. */
+    const float alpha = IMU_LPF_TAU_S / (IMU_LPF_TAU_S + dt);
+    s_pitch = alpha * (s_pitch + gy * dt) + (1.0f - alpha) * accPitch;
+    s_roll  = alpha * (s_roll + gx * dt) + (1.0f - alpha) * accRoll;
+
+    ImuState st;
+    st.pitch     = s_pitch - s_pitchZero;
+    st.pitchRate = gy;
+    st.roll      = s_roll;
+    st.yawRate   = gz;
+    st.dt        = dt;
+    st.seq       = ++s_seq;
+    st.t_us      = now;
+    st.valid     = true;
+    shared::publishImu(st);
+  }
+}
+
+}  // namespace
+
+/* ============================ public ============================ */
+
+namespace imu {
+
+bool begin() {
+  Wire.begin(PIN_SDA, PIN_SCL, I2C_HZ);
+  Wire.setTimeOut(20);
+
+  delay(100);  // MPU6050 power-on time
+
+  uint8_t who = 0;
+  if (!readRegs(R_WHO_AM_I, &who, 1)) {
+    Serial.println("[imu] ERROR: no answer on I2C. Check SDA/SCL/power.");
+    return false;
+  }
+  s_whoAmI = who;
+  if (who != 0x68) {
+    /* 0x68 = MPU6050. 0x70/0x71/0x73 are MPU6500/9250 clones with a
+     * compatible register map; anything else is a different chip. */
+    Serial.printf("[imu] WARNING: WHO_AM_I = 0x%02X (expected 0x68)\n", who);
+  }
+
+  if (!writeReg(R_PWR_MGMT_1, 0x80)) return false;  // device reset
+  delay(100);
+
+  /* Clock = PLL on X gyro: far more stable than the internal RC. */
+  writeReg(R_PWR_MGMT_1, 0x01);
+
+  /* DLPF_CFG = 3 -> 44 Hz accel / 42 Hz gyro bandwidth, 1 kHz internal. */
+  writeReg(R_CONFIG, 0x03);
+
+  const int div = (1000 / IMU_SAMPLE_HZ) - 1;
+  writeReg(R_SMPLRT_DIV, (uint8_t)clampf((float)div, 0, 255));
+
+  writeReg(R_GYRO_CONFIG, 0x08);   // +-500 dps
+  writeReg(R_ACCEL_CONFIG, 0x10);  // +-4 g
+
+  /* Active-high, push-pull, 50 us pulse, cleared on any register read. */
+  writeReg(R_INT_PIN_CFG, 0x00);
+
+  delay(50);
+  return true;
+}
+
+void startTask() {
+  pinMode(PIN_IMU_INT, INPUT);
+
+  xTaskCreatePinnedToCore(task, "imu", STACK_IMU, nullptr, PRIO_IMU,
+                          &s_task, CORE_INPUT);
+
+  /* INT_ENABLE last: nothing can fire before the task exists. */
+  writeReg(R_INT_ENABLE, 0x01);
+  attachInterrupt(digitalPinToInterrupt(PIN_IMU_INT), onDataReady, RISING);
+}
+
+bool waitReady(uint32_t timeoutMs) {
+  const uint32_t t0 = millis();
+  while (!s_ready) {
+    if (millis() - t0 > timeoutMs) return false;
+    vTaskDelay(pdMS_TO_TICKS(10));
+  }
+  return true;
+}
+
+void requestCalibration() { s_calibReq = true; }
+void requestZeroPitch()   { s_zeroReq = true; }
+
+void printInfo() {
+  const ImuState st = shared::imuSnapshot();
+  Serial.printf("[imu] WHO_AM_I=0x%02X  rate=%d Hz  dt=%.2f ms  "
+                "irq_misses=%lu\n",
+                s_whoAmI, IMU_SAMPLE_HZ, s_lastDt * 1000.0f,
+                (unsigned long)s_misses);
+  Serial.printf("[imu] pitch=%+.2f deg  rate=%+.1f dps  seq=%lu\n",
+                st.pitch, st.pitchRate, (unsigned long)st.seq);
+}
+
+}  // namespace imu
