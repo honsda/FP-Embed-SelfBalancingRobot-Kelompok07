@@ -3,3 +3,7 @@
 *.bak
 *.tmp
 preview/
+!cad/preview/
+!cad/preview/*.png
+__pycache__/
+*.pyc

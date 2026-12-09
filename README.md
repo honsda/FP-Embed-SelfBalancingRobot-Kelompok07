@@ -39,6 +39,33 @@ pio device monitor       # 115200 baud
 
 ---
 
+## Chassis
+
+The printable two-tier chassis is in [`cad/`](cad/):
+
+| file | what |
+|---|---|
+| `cad/params.py` | every dimension, mass and the CG target - the only file to edit |
+| `cad/generate.py` | builds the meshes, solves the deck height for the CG, exports |
+| `cad/design_notes.md` | mass budget, X/Y/Z CG, print settings, BOM, assembly order |
+| `cad/stl/*.stl` | ready to slice (decks, clamp x2, clip, standoffs) |
+| `cad/preview/*.png` | iso, top, side and lower-deck renders |
+
+```bash
+python cad/generate.py   # needs trimesh, manifold3d, shapely, matplotlib
+```
+
+Result with the stock numbers: 100 x 100 mm honeycomb lower deck, 4 mm webs,
+10 mm chamfered bumper, integrated TT clamps, IMU bar on the axle, solid
+85 x 56 mm board zone upstairs, battery cradle 18 mm up. **CG 57 mm above the
+floor, 242 g all-up.** Change a mass in `params.py` and the upper deck height
+re-solves to keep the CG on target.
+
+Two things to read before printing: the caliper checklist and the electronics
+stack-height caveat in [`cad/design_notes.md`](cad/design_notes.md).
+
+---
+
 ## Dashboard
 
 The robot is its own access point — no router, no phone app.
