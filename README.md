@@ -15,7 +15,7 @@ you watch and tune it from a phone. Nothing real-time is done in `loop()`.
 │  ├─ imu.h               MPU6050 + complementary filter
 │  ├─ motor.h             DRV8833 driver
 │  ├─ pid.h               PID with derivative-on-measurement
-│  ├─ encoder.h           PCNT quadrature (off until you fit encoders)
+│  ├─ encoder.h           PCNT quadrature (disabled; IMU-only build)
 │  ├─ control.h           balance law
 │  ├─ cmd.h               one command language, serial + web
 │  ├─ logq.h              non-blocking log ring
@@ -156,6 +156,40 @@ so the timer stays fed during steady driving.
 > is right. If it spins by itself with the stick centred, flip
 > `IMU_YAW_SIGN` in `config.h`.
 
+### No encoders: what that means
+
+This build is **IMU-only**. The MPU6050 is the entire sensor suite: the
+complementary filter gives pitch, and the gyro gives pitch/yaw *rate*.
+`ENCODER_ENABLED` is 0 and the control code contains no encoder references
+at all, so nothing can silently fall back on wheel feedback.
+
+What that buys and costs:
+
+| | with encoders | IMU-only (this build) |
+|---|---|---|
+| balance while still | yes | **yes** |
+| hold a fixed speed | yes | no — lean = acceleration |
+| hold a fixed position | yes | no |
+| exact turn angle | yes (odometry) | no — turn rate only, slowly drifts |
+| stops when you release the stick | yes | stops *accelerating*; keeps rolling |
+
+Practically:
+
+* **The stick is an accelerator, not a speed dial.** Lean forward and the
+  robot keeps speeding up for as long as you hold it; centre it and it stops
+  accelerating but coasts. Pull back to brake.
+* **Straight-line heading drifts slowly** because there is no wheel
+  odometry to cross-check the gyro. The yaw damping visibly limits it, but
+  over tens of seconds the robot will wander. That is inherent to IMU-only,
+  not a bug.
+* **Startup calibration matters more.** The gyro bias measured while the
+  robot sits still is what keeps the drift small; moving during the ~1.6 s
+  calibration shows up as a constant rotation later.
+
+If you later fit the encoder discs, set `ENCODER_ENABLED` to 1 and the
+velocity-loop scaffold in `control.cpp` switches on — that is what makes
+speed/position hold possible.
+
 ---
 
 ## Console commands
@@ -199,9 +233,10 @@ see `CORE_OUTPUT` in `include/config.h`.
   on the IMU task. No I2C inside the ISR, no flag polling, no timer drift —
   the sample rate *is* the chip's sample rate. This wire is optional (the
   firmware polls without it), but leaving it off costs sample-rate accuracy.
-* **PCNT quadrature (optional).** Once you solder the encoder headers,
-  flip `ENCODER_ENABLED` to 1. Quadrature decoding then happens entirely in
-  silicon with zero CPU cost and zero missed edges.
+* **PCNT quadrature — not used here.** Encoder support is compiled out
+  (`ENCODER_ENABLED 0`); the robot runs on the IMU alone. If you ever fit
+  the discs, set it to 1 and quadrature decoding runs in silicon with zero
+  CPU cost.
 * **Timeouts everywhere.** If the interrupt stops (or INT is not wired), the
   IMU task falls back to polling on a 3-sample-period timeout and prints a
   `no INT pulse seen` warning; if the IMU task stops, the control task sees a

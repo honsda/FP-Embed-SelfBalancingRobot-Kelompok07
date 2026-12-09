@@ -65,11 +65,10 @@ destabilise the robot. `vTaskDelayUntil()` gives an exact 4 ms period at
 | source | mechanism | why |
 |---|---|---|
 | MPU6050 data ready | GPIO ISR → task notify | sleep instead of busy-polling at 500 Hz |
-| Encoder A/B | PCNT peripheral | decodes in hardware, zero CPU, no missed edges |
 | (none) motor | LEDC peripheral | PWM generated in silicon, no CPU after setup |
 
 There is no software timer ISR anywhere, and nothing does floating-point
-math in an ISR.
+math in an ISR. This build has no encoder inputs — it is IMU-only.
 
 ## Where the time goes (250 Hz budget = 4.0 ms)
 
@@ -226,8 +225,9 @@ sign in step 1, not the gains.
 
 ## Extending
 
-* **Velocity loop.** With encoders fitted, the placeholder in `control.cpp`
-  adds `Kv × (0 − velocity)` onto `base`. Keep Kv tiny; the angle loop must
+* **Velocity loop (needs encoders — not fitted).** The placeholder in
+  `control.cpp` is compiled out. With discs fitted, it adds
+  `Kv × (0 − velocity)` onto `base`. Keep Kv tiny; the angle loop must
   remain dominant or the robot becomes a segway that runs away.
 * **Different driver.** TB6612 and DRV8848 use the same IN1/IN2 scheme —
   only `motor.cpp` changes. Stepper drivers (DRV8825) need a fundamentally

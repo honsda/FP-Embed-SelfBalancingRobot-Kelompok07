@@ -157,7 +157,10 @@ USB should be unplugged.
 
 ---
 
-## Encoders (when you add them)
+## Encoders (optional — not used in this build)
+
+This robot runs IMU-only (`ENCODER_ENABLED 0`). The section below is only
+for a future upgrade; nothing in the current firmware depends on it.
 
 The TT motors with the 6-pin headers output two quadrature channels plus
 VCC/GND for the encoder board. Wire:

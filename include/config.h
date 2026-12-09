@@ -75,8 +75,14 @@ constexpr bool MOTOR_L_INVERT = false;   // flip if a wheel runs backwards
 constexpr bool MOTOR_R_INVERT = false;
 
 /* ---------------------------------------------------------------------
- *  ENCODERS - optional, not fitted yet.
- *  Set ENCODER_ENABLED to 1 after soldering the 6-pin headers.
+ *  ENCODERS - NOT USED in this build.
+ *
+ *  This robot is IMU-only: the control loop has no wheel feedback at all.
+ *  Everything below is compiled out (ENCODER_ENABLED 0) and the control
+ *  code contains no encoder references, so nothing silently depends on it.
+ *
+ *  Keep it at 0 unless you actually fit the 6-pin encoder discs. With them,
+ *  set this to 1 and the velocity loop scaffold in control.cpp activates.
  * ------------------------------------------------------------------- */
 #define ENCODER_ENABLED 0
 #define PIN_ENC_L_A   11

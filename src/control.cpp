@@ -4,7 +4,9 @@
 #include <math.h>
 
 #include "config.h"
+#if ENCODER_ENABLED
 #include "encoder.h"
+#endif
 #include "logq.h"
 #include "motor.h"
 #include "pid.h"
@@ -39,7 +41,9 @@ constexpr int64_t kRcTimeoutUs = (int64_t)RC_TIMEOUT_MS * 1000;
 
 Pid     s_pid;
 Motor   s_left, s_right;
-Encoder s_encL, s_encR;
+#if ENCODER_ENABLED
+Encoder s_encL, s_encR;   // IMU-only build: not even constructed
+#endif
 
 float    s_trim  = 0.0f;   // operator trim from z / t
 
