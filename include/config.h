@@ -156,6 +156,24 @@ constexpr bool MOTOR_R_INVERT = false;
 #define AUTO_ARM            1
 #define AUTO_ARM_HOLD_MS    300
 #define AUTO_ARM_WINDOW_MS  8000
+
+/* ---------------------------------------------------------------------
+ *  AUTO-TRIM (learn the upright angle at boot)
+ *
+ *  The V3.6 chassis does not rest at exactly 0 deg: on the bench it sits
+ *  at +1.2 deg, and this build has no encoders. A 1 deg setpoint error is
+ *  enough for the integrator to saturate (+0.15 duty) and drive the robot
+ *  away until it falls - it balances, but it does not stay put.
+ *
+ *  When auto-arm fires it therefore takes the current pitch as the new
+ *  zero (`sp = pitch`), exactly like sending `z` on the floor. Auto-arm
+ *  is only allowed while |pitch| <= AUTO_TRIM_MAX_DEG so a robot held at
+ *  a strange angle cannot arm with a bogus lean target.
+ *
+ *  Set AUTO_TRIM to 0 to keep sp = 0 at boot and trim by hand with `z`.
+ * ------------------------------------------------------------------- */
+#define AUTO_TRIM           1
+#define AUTO_TRIM_MAX_DEG   3.0f
 #define CALIB_SAMPLES     800      // gyro bias averaging (1.6 s @ 500 Hz)
 #define CALIB_MAX_SPREAD  4.0f     // dps; more motion => calibration fails
 

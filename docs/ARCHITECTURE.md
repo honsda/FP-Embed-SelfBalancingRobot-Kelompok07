@@ -170,14 +170,26 @@ a manual arm uses, plus a hold:
 tilt = |pitch - setpoint|
 if (tilt < ARM_TILT_DEG && |pitchRate| < ARM_RATE_DPS) held++;
 else held = 0;
-if (held >= AUTO_ARM_HOLD_MS) { arm(); autoArmOffered = false; }
+if (held >= AUTO_ARM_HOLD_MS) { trim = pitch; arm(); autoArmOffered = false; }
 ```
+
+`trim = pitch` is the second half of the fix. The V3.6 chassis rests at
+about +1.2°, and this build has no wheel feedback: with `sp = 0` the
+integral saturates at its +0.15 limit and the robot drives off until it
+falls. Measured on the bench, `out` sat at **+0.26** with `sp = 0` and at
+**+0.01** after `z`/auto-trim — same robot, same pose. Auto-trim makes
+the boot-time upright reading the setpoint, so the first few seconds are
+neutral instead of a forced run. The gate is `|pitch| <= 3°` so a chassis
+held at a strange angle cannot arm with a bogus lean target.
 
 Four properties matter:
 
 * **It cannot fire before the IMU is trustworthy.** `step()` returns early
   on a stale snapshot, so auto-arm only sees samples published after gyro
   calibration. The 300 ms hold is measured on that real data.
+* **It zeroes the setpoint.** `AUTO_TRIM` makes the measured upright angle
+  the balance target, which removes the constant integral drive that made
+  the robot run away on the first attempt.
 * **One shot.** `autoArmOffered` is cleared when it fires, when the user
   sends `a`/`d`, and on `FAILSAFE`. A robot that fell while disarmed will
   not spin up when someone picks it up, and a `tilt cutoff` disarm stays

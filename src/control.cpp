@@ -128,7 +128,14 @@ void tryAutoArm(const ImuState& imu, const int64_t now) {
   }
 
   const float tilt = fabsf(imu.pitch - effectiveSetpoint());
-  if (tilt >= ARM_TILT_DEG || fabsf(imu.pitchRate) >= ARM_RATE_DPS) {
+  bool upright = (tilt < ARM_TILT_DEG) &&
+                 (fabsf(imu.pitchRate) < ARM_RATE_DPS);
+#if AUTO_TRIM
+  /* the automatic path needs a plausible upright reading, because it
+   * makes it the new zero */
+  if (fabsf(imu.pitch) > AUTO_TRIM_MAX_DEG) upright = false;
+#endif
+  if (!upright) {
     s_uprightUs = 0;
     if ((now - s_firstImuUs) > (int64_t)AUTO_ARM_WINDOW_MS * 1000) {
       s_autoArm = false;
@@ -142,6 +149,13 @@ void tryAutoArm(const ImuState& imu, const int64_t now) {
     return;
   }
   if ((now - s_uprightUs) < (int64_t)AUTO_ARM_HOLD_MS * 1000) return;
+
+#if AUTO_TRIM
+  /* Same effect as `z`, but without needing a console: whatever this
+   * chassis calls upright becomes the balance setpoint. */
+  s_trim = imu.pitch;
+  logq::writef("[ctl] auto-trim: sp = %+.2f deg", s_trim);
+#endif
 
   s_autoArm   = false;          // one shot
   s_uprightUs = 0;

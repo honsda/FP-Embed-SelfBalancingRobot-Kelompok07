@@ -161,6 +161,24 @@ dashboard. Sifatnya **sekali jalan** dan sengaja dibuat konservatif:
 * `AUTO_ARM 0` di `include/config.h` mengembalikan perilaku lama
   (hanya *arm* lewat perintah).
 
+**Auto-trim.** Chassis V3.6 tidak berdiri tepat di 0°: di bangku ukur
+terbaca +1,2°. Tanpa *encoder*, selisih 1° saja cukup membuat integrator
+jenuh (+0,15 duty) dan robot melaju terus sampai jatuh — ia seimbang, tapi
+tidak mau diam. Karena itu saat auto-arm terjadi, sudut tegak yang terukur
+langsung dijadikan titik nol (`sp = pitch`), sama seperti mengirim `z` di
+lantai:
+
+```text
+# [ctl] auto-arm: watching (hold upright 300 ms)
+# [ctl] auto-trim: sp = +1.20 deg
+# [ctl] AUTO-ARM (pitch +1.2 deg, upright 300 ms)
+# mode=ARMED  pitch=+1.22  rate=+0.0  sp=+1.20  out=+0.013
+```
+
+Auto-arm hanya diizinkan bila `|pitch| <= AUTO_TRIM_MAX_DEG` (3°), supaya
+robot yang dipegang miring tidak *arm* dengan target *lean* yang salah.
+`AUTO_TRIM 0` mematikan fitur ini dan mengembalikan trimming manual `z`.
+
 ## 5. Skematik dan wiring
 
 ![Skema rangkaian](assets/skema_wiring.png)
@@ -389,7 +407,7 @@ pitch:1.23,rate:-2.1,sp:0.00,out:0.043,L:0.03,R:0.05,jitter:84,hz:249.8
 | Metrik | Nilai |
 |---|---|
 | RAM | 49.596 byte / 327.680 byte (**15,1 %**) |
-| Flash | 838.141 byte / 3.342.336 byte (**25,1 %**) |
+| Flash | 838.229 byte / 3.342.336 byte (**25,1 %**) |
 | Waktu build bersih | ± 43 detik |
 | Target | `esp32-s3-devkitc-1`, Arduino framework, platform `espressif32 @ 6.13.0` |
 
@@ -502,7 +520,7 @@ diambil langsung dari port serial. Yang terukur:
 | Loop kendali | **250,0 Hz** konsisten |
 | Jitter tick | 48–234 µs dengan Wi-Fi AP aktif |
 | `faults` selama 11 detik | 0 |
-| Mode saat diam | `ARMED` — auto-arm aktif, out ≈ +0,27 |
+| Mode saat diam | `ARMED` — auto-arm + auto-trim, `sp` ≈ +1,2°, out ≈ +0,01 |
 | Boot lengkap sampai `[boot] ready` | < 2,5 detik |
 
 Baris `[blynk] disabled (BLYNK_ENABLED 0)` dan `[web] AP "BalanceBot"`
@@ -511,8 +529,9 @@ diharapkan. Auto-arm terlihat di log nyata:
 
 ```text
 # [ctl] auto-arm: watching (hold upright 300 ms)
-# [ctl] AUTO-ARM (pitch +1.4 deg, upright 300 ms)
-# mode=ARMED  pitch=+1.36  rate=+0.0  sp=+0.00  out=+0.231
+# [ctl] auto-trim: sp = +1.20 deg
+# [ctl] AUTO-ARM (pitch +1.2 deg, upright 300 ms)
+# mode=ARMED  pitch=+1.22  rate=+0.0  sp=+1.20  out=+0.013
 ```
 
 > Satu kali pada detik-detik awal setelah boot terukur lonjakan jitter
