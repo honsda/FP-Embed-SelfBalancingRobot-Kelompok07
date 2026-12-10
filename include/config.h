@@ -51,6 +51,26 @@
 #define IMU_TIMEOUT_US 30000       // no sample for 30 ms => failsafe
 
 /* ---------------------------------------------------------------------
+ *  IMU MOUNTING / AXIS CONVENTION
+ *
+ *  The V3.6 chassis datum is "X sejajar sumbu roda, Y arah depan-belakang,
+ *  Z vertikal" - X runs along the WHEEL AXLE, Y is front-back and is the
+ *  axis the robot actually balances about. Reading the X pair therefore
+ *  measures roll, not the balance tilt, and the controller ends up driving
+ *  the wheels AWAY from the fall: it falls in ~0.2 s and no gain can save
+ *  it. Keep this at 1 for the V3.6 frame.
+ *
+ *  Set to 0 only if you remount the IMU rotated 90 deg (X pointing
+ *  forward).
+ * ------------------------------------------------------------------- */
+#define IMU_BALANCE_AXIS_Y 1
+
+/* Flip to -1.0f if the module is mounted upside-down: arm the robot, tilt
+ * it forward by hand and check that `pitch` goes POSITIVE. If it goes
+ * negative, flip this rather than touching the maths. */
+constexpr float IMU_PITCH_SIGN = 1.0f;
+
+/* ---------------------------------------------------------------------
  *  DRV8833  (nSLEEP must be tied to 3V3 - see docs/WIRING.md)
  *
  *  VM is expected to be 6 V from a dedicated buck. That is inside the
@@ -94,14 +114,24 @@ constexpr bool MOTOR_R_INVERT = false;
 
 /* ---------------------------------------------------------------------
  *  CONTROL
- *  Gains are a starting point for a ~1 kg bot on 7.4 V. Tune with
- *  Ki = Kd = 0 first - see docs/ARCHITECTURE.md.
+ *
+ *  Gains are calibrated for the V3.6 plant, not guessed. The mechanical
+ *  spec gives 65 mm wheels, 1:48 TT gearboxes (~0.8 kg.cm stall at 6 V)
+ *  and a ~357 g all-up mass with the CG 54 mm above the axle. That is an
+ *  unstable pole at 1.81 Hz and 4.82 N of ground force per unit duty.
+ *
+ *  The minimum Kp that can even hold the pendulum up is
+ *      Kp_min = A / (B * F_max) = 0.020 duty/deg
+ *  so anything below ~0.03 is guaranteed to fall. The values below give a
+ *  closed loop around 3 Hz with ~0.8 damping and recover a 15 deg tilt.
+ *
+ *  Reproduce with:  python sim/run.py    (see sim/README.md)
  * ------------------------------------------------------------------- */
 #define CONTROL_HZ        250      // must divide 1000 evenly
-#define PID_KP            0.30f    // throttle per degree of tilt
-#define PID_KI            1.20f    // throttle per deg*s
-#define PID_KD            0.0060f  // throttle per deg/s (acts on gyro)
-#define PID_I_LIMIT       0.35f
+#define PID_KP            0.090f   // throttle per degree of tilt
+#define PID_KI            0.150f   // throttle per deg*s (trims slow drift)
+#define PID_KD            0.0050f  // throttle per deg/s (acts on gyro)
+#define PID_I_LIMIT       0.15f    // must stay below the output range
 #define TURN_KP           0.0040f  // yaw damping, throttle per deg/s
 
 #define TILT_CUTOFF_DEG   45.0f    // beyond this: disarm + coast

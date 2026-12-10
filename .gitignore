@@ -7,3 +7,7 @@ preview/
 !cad/preview/*.png
 __pycache__/
 *.pyc
+
+# sim artefacts
+sim/out/
+sim/__pycache__/

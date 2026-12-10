@@ -57,6 +57,23 @@ restores the interrupt-driven design the firmware is built around. The
 firmware now prints a warning at boot (`no INT pulse seen → polling`) so
 you can tell which mode you are in without guessing.
 
+### Mounting orientation — this matters more than the wiring
+
+The V3.6 chassis datum is *X along the wheel axle, Y front-back, Z
+vertical*, so the robot balances about **Y**. Mount the MPU6050 flat, with
+its Y axis pointing the same way the robot drives, and keep
+`IMU_BALANCE_AXIS_Y 1` in `config.h`.
+
+Check it in ten seconds, before you ever arm it: power up, open the
+dashboard, tilt the robot **forward**. `pitch` must go **positive** and
+`rate` must follow the same sign. If `pitch` goes negative, set
+`IMU_PITCH_SIGN` to `-1.0f`. If `pitch` barely moves while the robot
+clearly tilts, the module is rotated 90° and you are reading the roll
+axis — either rotate the board or set `IMU_BALANCE_AXIS_Y 0`.
+
+Getting this wrong is not a tuning problem: the controller drives the
+wheels *away* from the fall and the robot is on the floor in ~0.2 s.
+
 ## 3. ESP32-S3 ↔ DRV8833
 
 | DRV8833 (breakout silk) | Datasheet | ESP32-S3 / source |

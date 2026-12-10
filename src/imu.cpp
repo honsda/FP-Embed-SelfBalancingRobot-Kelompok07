@@ -15,12 +15,21 @@
  *  and the data-ready interrupt. Doing it by hand is ~40 lines and keeps
  *  the 500 Hz path predictable.
  *
- *  Axis convention (see docs/WIRING.md):
- *     +X  forward (direction of travel)
- *     +Y  left
- *     +Z  up
- *     pitch = rotation about Y, + = nose up
- *     roll  = rotation about X
+ *  AXIS CONVENTION - V3.6 mechanical spec
+ *
+ *  The chassis datum is "X sejajar sumbu roda, Y arah depan-belakang,
+ *  Z vertikal": X runs along the wheel axle, Y is front-back (the balance
+ *  axis) and Z is up. The balance tilt is therefore measured in the Y-Z
+ *  plane, i.e. pitch comes from the accelerometer's Y/response and the
+ *  gyro's Y rate - NOT the X pair. Using X here is the classic
+ *  "robot drives away from the fall" bug.
+ *
+ *  IMU_BALANCE_AXIS_Y in config.h selects the pair:
+ *     1  (default)  +Y = front  ->  pitch = atan2(ay, az), rate = gy
+ *     0             +X = front  ->  pitch = atan2(-ax, ...), rate = gx
+ *
+ *  ``IMU_PITCH_SIGN`` flips the resulting tilt sense if the module is
+ *  mounted upside-down; ``IMU_YAW_SIGN`` does the same for yaw.
  * ===================================================================== */
 
 namespace {
@@ -111,6 +120,26 @@ void IRAM_ATTR onDataReady() {
 
 /* ---------------------- calibration ---------------------- */
 
+/* Accelerometer tilt and gyro rate for the selected balance axis.  Keeping
+ * this in one place means the calibration seed and the running filter can
+ * never disagree about which axis is "forward". */
+inline void axisTilt(const float ax, const float ay, const float az,
+                     const float gx, const float gy,
+                     float& accPitch, float& accRoll, float& rate) {
+#if IMU_BALANCE_AXIS_Y
+  /* +Y forward: level = ay ~ 0, az ~ +1 g.  Tipping forward makes ay
+   * positive, so pitch rises with the fall. */
+  accPitch = atan2f( ay, az) * RAD_TO_DEG;
+  accRoll  = atan2f(-ax, sqrtf(ay * ay + az * az)) * RAD_TO_DEG;
+  rate     = gy;
+#else
+  /* +X forward (legacy mount): level = ax ~ 0, az ~ +1 g. */
+  accPitch = atan2f(-ax, sqrtf(ay * ay + az * az)) * RAD_TO_DEG;
+  accRoll  = atan2f( ay, az) * RAD_TO_DEG;
+  rate     = gx;
+#endif
+}
+
 bool calibrateGyro() {
   shared::setMode(BotMode::CALIBRATING);
 
@@ -153,8 +182,10 @@ bool calibrateGyro() {
     const float ax = r.ax / ACCEL_LSB_PER_G;
     const float ay = r.ay / ACCEL_LSB_PER_G;
     const float az = r.az / ACCEL_LSB_PER_G;
-    s_pitch = atan2f(-ax, sqrtf(ay * ay + az * az)) * RAD_TO_DEG;
-    s_roll  = atan2f(ay, az) * RAD_TO_DEG;
+    float seedPitch, seedRoll, seedRate;
+    axisTilt(ax, ay, az, 0.0f, 0.0f, seedPitch, seedRoll, seedRate);
+    s_pitch = seedPitch;
+    s_roll  = seedRoll;
   }
 
   Serial.printf("[imu] gyro bias  x=%+.2f  y=%+.2f  z=%+.2f dps  (%s)\n",
@@ -202,18 +233,23 @@ void task(void*) {
     const float gy = r.gy / GYRO_LSB_PER_DPS - s_bias[1];
     const float gz = r.gz / GYRO_LSB_PER_DPS - s_bias[2];
 
-    const float accPitch = atan2f(-ax, sqrtf(ay * ay + az * az)) * RAD_TO_DEG;
-    const float accRoll  = atan2f(ay, az) * RAD_TO_DEG;
+    float accPitch, accRoll, gyroRate;
+    axisTilt(ax, ay, az, gx, gy, accPitch, accRoll, gyroRate);
+    /* Apply the mounting sign once, here, so the filter state, the
+     * published pitch and the gyro rate can never disagree. */
+    accPitch *= IMU_PITCH_SIGN;
+    gyroRate *= IMU_PITCH_SIGN;
 
     /* Complementary filter: trust the gyro over the short term, let the
      * accelerometer pull out the drift over IMU_LPF_TAU_S. */
     const float alpha = IMU_LPF_TAU_S / (IMU_LPF_TAU_S + dt);
-    s_pitch = alpha * (s_pitch + gy * dt) + (1.0f - alpha) * accPitch;
+    s_pitch = alpha * (s_pitch + IMU_PITCH_SIGN * gy * dt) +
+              (1.0f - alpha) * accPitch;
     s_roll  = alpha * (s_roll + gx * dt) + (1.0f - alpha) * accRoll;
 
     ImuState st;
     st.pitch     = s_pitch - s_pitchZero;
-    st.pitchRate = gy;
+    st.pitchRate = gyroRate;
     st.roll      = s_roll;
     st.yawRate   = gz;
     st.ax = ax; st.ay = ay; st.az = az;

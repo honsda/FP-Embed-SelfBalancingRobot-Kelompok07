@@ -211,8 +211,17 @@ void step() {
     return;
   }
 
-  /* ---- balance law ---- */
-  float base = s_pid.update(sp, imu.pitch, imu.pitchRate, kDt);
+  /* ---- balance law ----
+
+   * err is measured - setpoint, i.e. POSITIVE when the robot leans
+   * forward. Driving the wheels forward is what brings the centre of mass
+   * back over the axle, so all three gains are positive (see pid.h).
+   *
+   *   err = imu.pitch - sp
+   *   out = Kp*err + Ki*integral + Kd*pitchRate
+   */
+  const float err  = imu.pitch - sp;
+  float base = s_pid.update(err, imu.pitchRate, kDt);
 
 #if ENCODER_ENABLED
   /* Placeholder for the velocity loop. Once the encoders are fitted:

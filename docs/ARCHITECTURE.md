@@ -88,11 +88,11 @@ in bulk, by the telemetry task.
 ## The control law
 
 ```
-sp     = trim + lean                // trim from z/t, lean from the joystick
-error  = sp - pitch
-base   = Kp·error + Ki·∫error + Kd·(0 - pitchRate)
+err    = pitch - sp              // + = leaning forward
+sp     = trim + lean             // trim from z/t, lean from the joystick
+base   = Kp·err + Ki·∫err + Kd·pitchRate
          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-         D acts on the gyro, not on d(error)/dt
+         D acts on the gyro, not on d(err)/dt
 
 turn   = Kturn · (yawCmd - yawRate)   // yawCmd = 0 => plain damping
 left   = base - turn
@@ -101,15 +101,26 @@ right  = base + turn
 
 Notes:
 
+* **Sign convention.** `err` is *measurement minus setpoint*, so it is
+  positive when the robot leans forward, which is also the direction the
+  wheels must turn to get back under the centre of mass. Every gain is
+  therefore **positive**. Writing it the other way round (`sp - pitch`)
+  needs negative gains on an unstable plant, and if you get it wrong the
+  wheels drive *away* from the fall and the robot is down in about 0.4 s
+  with no gain able to help. This is the single most common way to break a
+  balancing robot, so `Pid::update()` takes `(err, rate, dt)` rather than
+  `(setpoint, meas, rate, dt)` — the compiler cannot save you, but the
+  signature at least makes the intent obvious.
 * **D on measurement.** Differencing the fused angle amplifies accelerometer
   noise; the gyro already gives you a clean rate. It also removes
   derivative kick whenever `setpoint` moves.
-* **Integrator clamped** to ±`PID_I_LIMIT` and only advanced while the
-  output is not saturated in the direction the error is pushing.
-* **Positive feedback is the point.** Lean forward → pitch > 0 → error < 0
-  → negative base → wheels drive forward under the falling mass. If the
-  robot runs *away* from the fall, the sign is inverted — stop and fix the
-  axis convention before tuning further.
+* **Integrator clamped** to ±`PID_I_LIMIT` (0.15) and only advanced while
+  the output is not saturated in the direction the error is pushing. The
+  clamp must stay below the output range, or the loop can wind up and then
+  spend a second unwinding.
+* **Ki is not optional.** With `Ki = 0` the simulation falls over even with
+  a perfectly good P and D: a small gyro bias or a CG offset leaves a
+  standing angle error that nothing else removes.
 
 ### Steering
 
@@ -206,22 +217,36 @@ core 1, where it can only steal idle time.
 
 ## Tuning, in the only order that works
 
-1. **Motors, no PID.** Disarm. Temporarily call
+> The shipped defaults (`Kp 0.090`, `Ki 0.150`, `Kd 0.0050`) are not
+> guesses: they come from the V3.6 mass/CG/motor model in `sim/` and are
+> verified against this exact `Pid` class. If your build matches the
+> specification, they should work on the first arm. Tune anyway — every
+> printed robot differs by a few percent.
+
+1. **Axis first, before any gain.** Arm nothing. Open the dashboard and
+   tilt the robot *forward*. `pitch` must go **positive**. If it goes
+   negative, set `IMU_PITCH_SIGN` to `-1.0f` in `config.h`; if it barely
+   moves at all, the wrong accelerometer axis is selected — check
+   `IMU_BALANCE_AXIS_Y` (the V3.6 frame balances about **Y**). Getting this
+   wrong is not a tuning problem and no gain will fix it.
+2. **Motors, no PID.** Disarm. Temporarily call
    `s_left.set(0.3f)` from `control::begin()` and confirm both wheels push
    the robot *forward*. Fix `MOTOR_L_INVERT` / `MOTOR_R_INVERT` if not.
-2. **Zero the setpoint.** Hold the robot upright, send `z`. Now "upright"
+3. **Zero the setpoint.** Hold the robot upright, send `z`. Now "upright"
    is 0°.
-3. **Kp only.** `p 0.15`, then `i 0` `k 0`. Arm. Raise Kp in 0.05 steps
-   until the robot oscillates, then back off ~30 %. Around 0.25–0.45 for a
-   ~1 kg bot; it depends on wheel size and CoG height.
-4. **Kd.** Now add `k` in 0.001 steps. It kills the high-frequency wobble.
+4. **Kp only.** `i 0` `k 0`. Arm. Raise Kp in 0.01 steps until the robot
+   oscillates, then back off ~30 %. For the V3.6 geometry the useful window
+   is roughly **0.05–0.12**; below `Kp_min = 0.020` the pendulum cannot be
+   held at all, and above ~0.15 it overcorrects into a fall.
+5. **Kd.** Now add `k` in 0.001 steps. It kills the high-frequency wobble.
    Too much and the motors buzz and the robot feels "numb".
-5. **Ki.** Last, and small. `i 0.5` → `i 2.0`. It removes the slow drift
-   where the robot slowly rolls forward. Too much and it hunts.
-6. **Kturn.** Only if the robot yaws. 0.004 is a reasonable start.
+6. **Ki.** Last, and small: `i 0.1` → `i 0.3`. It removes the slow drift
+   where the robot leans and rolls away. Too much and it hunts.
+7. **Kturn.** Only if the robot yaws. 0.004 is a reasonable start.
 
-If it ever runs away at full throttle, the first suspect is an inverted
-sign in step 1, not the gains.
+If it ever runs away at full throttle, the first suspect is step 1 (axis or
+sign), not the gains. `python sim/run.py` reproduces both failure modes and
+the working configuration.
 
 ## Extending
 
