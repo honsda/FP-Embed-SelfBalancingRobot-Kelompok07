@@ -45,7 +45,7 @@ Selain firmware, proyek ini menyertakan alat kalibrasi terpisah
 beserta kalibrasi gain di `sim/`, dan chassis parametrik 100 × 100 mm di
 `cad/`. Hasil simulasi menunjukkan gain bawaan mampu memulihkan kemiringan
 hingga **15°** dan tetap seimbang pada ketidakcocokan massa/CG/torsi hingga
-±40 %, dengan batas pemulihan 10,9°–15,1° pada rentang itu. Firmware berhasil
+±40 %, dengan batas pemulihan 8,9°–15,1° pada rentang itu. Firmware berhasil
 dibangun dengan penggunaan **RAM 15,1 %** dan **flash 25,1 %**.
 
 ## 2. Latar belakang dan tujuan
