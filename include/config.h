@@ -117,8 +117,9 @@ constexpr bool MOTOR_R_INVERT = false;
  *
  *  Gains are calibrated for the V3.6 plant, not guessed. The mechanical
  *  spec gives 65 mm wheels, 1:48 TT gearboxes (~0.8 kg.cm stall at 6 V)
- *  and a ~357 g all-up mass with the CG 54 mm above the axle. That is an
- *  unstable pole at 1.81 Hz and 4.82 N of ground force per unit duty.
+ *  and a ~352 g all-up mass with the CG 56 mm above the axle (88 mm above
+ *  the floor). That is an unstable pole at 2.09 Hz and 4.82 N of ground
+ *  force per unit duty.
  *
  *  The minimum Kp that can even hold the pendulum up is
  *      Kp_min = A / (B * F_max) = 0.020 duty/deg
@@ -130,7 +131,7 @@ constexpr bool MOTOR_R_INVERT = false;
 #define CONTROL_HZ        250      // must divide 1000 evenly
 #define PID_KP            0.090f   // throttle per degree of tilt
 #define PID_KI            0.150f   // throttle per deg*s (trims slow drift)
-#define PID_KD            0.0050f  // throttle per deg/s (acts on gyro)
+#define PID_KD            0.0060f  // throttle per deg/s (acts on gyro)
 #define PID_I_LIMIT       0.15f    // must stay below the output range
 #define TURN_KP           0.0040f  // yaw damping, throttle per deg/s
 

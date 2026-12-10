@@ -54,7 +54,7 @@ def main():
     cpp = [[float(x) for x in line.split()]
            for line in res.stdout.strip().splitlines()]
 
-    fw = Firmware(kp=0.090, ki=0.150, kd=0.0050, i_limit=0.15)
+    fw = Firmware(kp=0.090, ki=0.150, kd=0.0060, i_limit=0.15)
     ctl = Controller(fw)
 
     worst = 0.0
@@ -82,3 +82,4 @@ def main():
 
 if __name__ == "__main__":
     sys.exit(main())
+

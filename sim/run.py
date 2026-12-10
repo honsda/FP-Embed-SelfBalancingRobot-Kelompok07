@@ -30,7 +30,7 @@ os.makedirs(OUT, exist_ok=True)
 ORIGINAL = dict(kp=0.30, ki=1.20, kd=0.0060, i_limit=0.35,
                 axis_y=False, negate_out=True)
 YFIXED = dict(kp=0.30, ki=1.20, kd=0.0060, i_limit=0.35)
-RECAL = dict(kp=0.090, ki=0.150, kd=0.0050, i_limit=0.15)
+RECAL = dict(kp=0.090, ki=0.150, kd=0.0060, i_limit=0.15)
 
 
 def sim(fw_kw, th0=3.0, secs=6.0, push=None, mis=None, bias=0.3, seed=5):
@@ -73,6 +73,15 @@ def main(plot=True):
         say(f"   {k:26s} {v}")
 
     say()
+    say("   mass budget (PDF p.2 datum: axle Z = 0, floor Z = -32.5 mm)")
+    say(f"   {'item':24s} {'mass g':>7s} {'Z mm':>7s} {'m*Z g.mm':>10s}")
+    for m, z, label in plant.items:
+        say(f"   {label:24s} {m * 1e3:7.1f} {z * 1e3:7.1f} "
+            f"{m * z * 1e6:10.1f}")
+    say(f"   {'body total':24s} {plant.m_body * 1e3:7.1f} "
+        f"{plant.L * 1e3:7.1f}")
+
+    say()
     say("=" * 76)
     say(" 1. What was wrong")
     say("=" * 76)
@@ -95,7 +104,7 @@ def main(plot=True):
 
     say()
     say("=" * 76)
-    say(" 2. Recalibrated performance (Kp .090 / Ki .150 / Kd .0050)")
+    say(" 2. Recalibrated performance (Kp .090 / Ki .150 / Kd .0060)")
     say("=" * 76)
     say(f"   {'scenario':30s} {'settle':>7s} {'rms deg':>8s} "
         f"{'duty':>6s} {'v_end':>8s}")
@@ -200,8 +209,8 @@ def plot_all():
     plt.close(fig)
 
     # --- 3. stability map in the Kp/Kd plane ----------------------------
-    kps = [0.02 + 0.02 * i for i in range(14)]
-    kds = [0.001 + 0.001 * i for i in range(11)]
+    kps = [0.03 + 0.01 * i for i in range(13)]
+    kds = [0.002 + 0.001 * i for i in range(10)]
     z = []
     for kd in kds:
         row = []
@@ -213,13 +222,13 @@ def plot_all():
             row.append(ok / 2.0)
         z.append(row)
     fig, ax = plt.subplots(figsize=(6.4, 4.0))
-    im = ax.imshow(z, origin="lower", aspect="auto", cmap="RdYlGn",
-                   vmin=0, vmax=1,
-                   extent=[kps[0], kps[-1], kds[0], kds[-1]])
-    ax.plot(0.090, 0.0050, "k*", ms=14, label="recalibrated")
-    ax.plot(0.30, 0.0060, "kx", ms=10, mew=2, label="as shipped")
-    ax.axvline(0.0199, color="k", ls=":", lw=1)
-    ax.text(0.021, 0.0095, "Kp_min = 0.0199", fontsize=7, rotation=90)
+    xs = [k - 0.005 for k in kps] + [kps[-1] + 0.005]
+    ys = [k - 0.0005 for k in kds] + [kds[-1] + 0.0005]
+    im = ax.pcolormesh(xs, ys, z, cmap="RdYlGn", vmin=0, vmax=1,
+                       shading="flat", edgecolors="none")
+    ax.plot(0.090, 0.0060, "k*", ms=14, label="recalibrated")
+    ax.axvline(0.0197, color="k", ls=":", lw=1)
+    ax.text(0.021, 0.0095, "Kp_min = 0.0197", fontsize=7, rotation=90)
     ax.set(xlabel="Kp  (duty per degree)", ylabel="Kd  (duty per deg/s)",
            title="Balances from 3 deg and 8 deg of tilt?")
     ax.legend(fontsize=8, loc="upper left")
@@ -240,8 +249,9 @@ def plot_all():
         vals.append(envelope(RECAL, "tilt", mis))
     fig, ax = plt.subplots(figsize=(5.6, 3.2))
     ax.bar(labels, vals, color="#2980b9")
-    ax.axhline(3.0, color="#c0392b", ls="--", lw=1.2,
-               label="as-shipped envelope (1.0 deg)")
+    as_shipped = envelope(ORIGINAL, "tilt")
+    ax.axhline(as_shipped, color="#c0392b", ls="--", lw=1.2,
+               label=f"as-shipped envelope ({as_shipped:.1f} deg)")
     for i, v in enumerate(vals):
         ax.text(i, v + .3, f"{v:.1f}", ha="center", fontsize=8)
     ax.set(ylabel="tilt recovered (deg)",

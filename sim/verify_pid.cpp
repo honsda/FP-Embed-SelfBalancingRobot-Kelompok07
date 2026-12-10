@@ -28,7 +28,7 @@ int main() {
   PidGains g;
   g.kp = 0.090f;
   g.ki = 0.150f;
-  g.kd = 0.0050f;
+  g.kd = 0.0060f;
   g.iMin = -0.15f;
   g.iMax = 0.15f;
   g.outMin = -1.0f;
@@ -56,3 +56,4 @@ int main() {
   }
   return 0;
 }
+

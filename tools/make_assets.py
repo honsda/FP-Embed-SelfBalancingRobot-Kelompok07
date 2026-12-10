@@ -344,7 +344,7 @@ def serial_plotter():
     from tune import make_plant                          # noqa: E402
 
     p = make_plant(mass=1, cg=1, torque=1, speed=1)
-    fw = Firmware(kp=0.090, ki=0.150, kd=0.0050, i_limit=0.15,
+    fw = Firmware(kp=0.090, ki=0.150, kd=0.0060, i_limit=0.15,
                   gyro_bias_dps=0.3)
     s = Sim(p, fw, seed=5)
     s.th = math.radians(8.0)
@@ -354,25 +354,30 @@ def serial_plotter():
     t = [r[0] for r in s.log]
     pitch = [r[3] for r in s.log]
     rate = [r[4] for r in s.log]
-    out = [r[5] * 100.0 for r in s.log]
+    duty = [r[5] * 100.0 for r in s.log]
 
-    fig, ax = plt.subplots(figsize=(9.6, 4.6))
+    fig, (ax, ax2) = plt.subplots(2, 1, figsize=(9.6, 5.4), sharex=True,
+                                  gridspec_kw={"height_ratios": [2.2, 1]})
     ax.plot(t, pitch, lw=1.6, color="#1e88e5", label="pitch (°)")
-    ax.plot(t, rate, lw=1.1, color="#e53935", alpha=0.85, label="rate (°/s)")
-    ax.plot(t, out, lw=1.0, color="#43a047", alpha=0.8,
-            label="out (% duty)")
+    ax.plot(t, rate, lw=1.1, color="#e53935", alpha=0.85,
+            label="rate (°/s)")
     ax.axhline(0, color="#90a4ae", lw=0.8)
     ax.axvline(2.5, color="#f9a825", lw=1.0, ls="--")
-    ax.text(2.56, 46, "ketuk 0.06 N·m", fontsize=7.2, color="#b9770e",
+    ax.text(2.56, 8.5, "ketuk 0.06 N·m", fontsize=7.2, color="#b9770e",
             va="top")
-    ax.set_xlim(0, 6)
-    ax.set_ylim(-60, 60)
-    ax.set_xlabel("waktu (s)")
-    ax.set_ylabel("nilai")
+    ax.set_ylabel("sudut (°) / laju (°/s)")
+    ax.set_ylim(-6, 10)
     ax.grid(alpha=0.35)
-    ax.legend(loc="upper right", fontsize=8.5, framealpha=0.95)
-    ax.set_title("Serial Plotter — perintah `v`  (tilt awal 8°)",
-                 fontsize=11)
+    ax.legend(loc="lower right", fontsize=8.5, framealpha=0.95)
+    ax.set_title("Serial Plotter — perintah `v`  (tilt awal 8°)", fontsize=11)
+
+    ax2.plot(t, duty, lw=1.0, color="#6d4c41")
+    ax2.axhline(0, color="#90a4ae", lw=0.8)
+    ax2.axvline(2.5, color="#f9a825", lw=1.0, ls="--")
+    ax2.set_xlim(0, 6)
+    ax2.set_xlabel("waktu (s)")
+    ax2.set_ylabel("duty PWM (%)")
+    ax2.grid(alpha=0.35)
     fig.text(0.012, 0.015,
              "format baris:  pitch:1.23,rate:-2.1,sp:0.00,out:0.043,L:0.03,R:0.05,jitter:84,hz:249.8\n"
              "data: model tanaman V3.6 di sim/ (identik dengan include/pid.h); "

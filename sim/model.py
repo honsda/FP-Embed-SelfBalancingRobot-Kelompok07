@@ -48,17 +48,26 @@ class Plant:
     #     no-load at the output shaft. ---
     stall_torque: float = 0.0784       # N.m per motor at the output shaft
     no_load_rpm: float = 220.0
-    # --- printed frame. PDF p.5: 12 parts, 122.991 cm^3 solid.
-    #     Printed at 4 walls / 30 % gyroid (plates) and 100 % (spacers). ---
-    printed_mass: float = 0.104
-    hardware_mass: float = 0.040       # 4 x M3 rod 140 mm, nuts, washers
-    # --- electronics (PDF p.4) ---
+    # --- printed frame. PDF p.5: 12 parts, 122.991 cm^3 solid = 152.5 g
+    #     if it were solid.  Printed with 4 walls at 30 % gyroid the three
+    #     plates come out at ~60 % of solid (0.744 g/cm^3); the spacers are
+    #     printed 100 % so they keep the full 1.24 g/cm^3.  They are split
+    #     into the individual parts below because each has its own height.
+    hardware_mass: float = 0.050       # PDF p.6: 4 x M3 rod 140 mm, 8 nuts,
+                                       # 8 washers, 4 motor bolts, 2 sensor
+                                       # and 2 switch bolts, velcro + ties
+    wiring_mass: float = 0.010         # jumpers, headers, solder, XT30
+    # --- electronics (PDF p.4, dimensions only; masses are estimates) ---
     esp32_mass: float = 0.010
     buck_mass: float = 0.012
     imu_mass: float = 0.003
     drv_mass: float = 0.003
     switch_mass: float = 0.005
-    battery_mass: float = 0.060        # Ovonic 2S, 64 x 16.5 x 13 mm
+    # Ovonic 2S, 64 x 16.5 x 13 mm (PDF p.4).  The PDF gives no mass; 14 cm^3
+    # of LiPo at ~2 g/cm^3 plus leads is 33-38 g, so 35 g is used.  This is
+    # the single most uncertain number in the budget: +25 g moves the CG by
+    # about 5 mm, which the gain sweep covers explicitly.
+    battery_mass: float = 0.035
 
     # --- derived at construction ---
     r: float = field(init=False)
@@ -80,23 +89,33 @@ class Plant:
 
     # -- mass budget, z measured from the axle -----------------------------
     def _mass_budget(self):
-        # (mass kg, z m) — z from the PDF datum (axle = 0)
+        """Every z comes from the CAD datum in PDF p.2:
+
+        wheel axle Z = 0; base plate -15..-11; middle deck 65..69; top deck
+        107..111; wheel radius 32.5 (floor at -32.5).  Motor body is 70 mm
+        long with the shaft 11 mm from its lower end, so it spans -11..+59
+        and its CG sits at +24.  MPU/DRV ride on 8 mm risers on the base, the
+        ESP32 on 10 mm rails and the LM2596 on 4 mm standoffs on the middle
+        deck, the battery in a 3 mm cradle on the top deck (PDF p.3/p.4).
+        """
+        # (mass kg, z m, label)
         self.items = [
-            (self.motor_mass, 0.000, "TT motor x1"),
-            (self.motor_mass, 0.000, "TT motor x1"),
-            (0.0271, -0.013, "base plate (36.4 cm3)"),
-            (0.0253, 0.067, "electronics deck (34.0 cm3)"),
+            (self.motor_mass, 0.024, "TT motor x1"),
+            (self.motor_mass, 0.024, "TT motor x1"),
+            (0.0271, -0.006, "base plate (36.4 cm3)"),
+            (0.0253, 0.0672, "electronics deck (34.0 cm3)"),
             (0.0189, 0.109, "battery deck (25.4 cm3)"),
             (0.0207, 0.027, "spacer 76 x4"),
             (0.0103, 0.088, "spacer 38 x4"),
-            (0.0016, -0.005, "switch mount"),
+            (0.0016, 0.074, "switch bracket"),
             (self.esp32_mass, 0.088, "ESP32-S3"),
             (self.buck_mass, 0.079, "LM2596"),
-            (self.imu_mass, 0.076, "MPU6050"),
-            (self.drv_mass, -0.005, "DRV8833"),
-            (self.switch_mass, -0.005, "KC011 switch"),
-            (self.battery_mass, 0.120, "LiPo 2S"),
-            (self.hardware_mass, 0.050, "M3 hardware"),
+            (self.imu_mass, 0.003, "MPU6050"),
+            (self.drv_mass, 0.003, "DRV8833"),
+            (self.switch_mass, 0.074, "KC011 switch"),
+            (self.battery_mass, 0.1205, "LiPo 2S"),
+            (self.hardware_mass, 0.052, "M3 hardware"),
+            (self.wiring_mass, 0.060, "wiring"),
         ]
         self.m_body = sum(m for m, _, _ in self.items)
         z_cg = sum(m * z for m, z, _ in self.items) / self.m_body
@@ -147,9 +166,9 @@ class Firmware:
     # --- config.h ---
     control_hz: int = 250
     imu_hz: int = 500
-    kp: float = 0.0772
-    ki: float = 0.20
-    kd: float = 0.00458
+    kp: float = 0.090
+    ki: float = 0.150
+    kd: float = 0.0060
     i_limit: float = 0.15
     d_lpf_hz: float = 20.0
     motor_deadband: float = 0.03

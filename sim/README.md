@@ -1,9 +1,9 @@
 # sim/ — plant model and gain calibration
 
 Offline model of the BalanceBot V3.6, built from
-`Spesifikasi_Mekanik_BalanceBot_V3_6.pdf`, plus the calibration that
-produced the gains in `include/config.h`. Python 3 + numpy/matplotlib;
-no hardware, no PlatformIO.
+[`docs/Spesifikasi_Mekanik_BalanceBot_V3_6.pdf`](../docs/Spesifikasi_Mekanik_BalanceBot_V3_6.pdf),
+plus the calibration that produced the gains in `include/config.h`.
+Python 3 + numpy/matplotlib; no hardware, no PlatformIO.
 
 ```bash
 python sim/verify.py    # model == include/pid.h ?  (needs g++)
@@ -37,19 +37,33 @@ come from the mechanical spec (65 mm wheels, 1:48 TT gearboxes at 6 V) and
 from the mass budget of the 12 printed parts, the 2S pack and the four M3
 rods.
 
+Every height in the budget uses the CAD datum printed on p.2 of the spec:
+wheel axle `Z = 0`, base plate −15…−11, middle deck 65…69, top deck
+107…111, floor at −32.5 (wheel radius). The motors hang with their shaft
+11 mm above the bottom of a 70 mm body, so their CG is at +24 mm; the MPU
+and DRV8833 sit on 8 mm risers on the base plate (+3 mm), the ESP32 on
+10 mm rails and the LM2596 on 4 mm standoffs on the middle deck (+88 and
++79 mm), the battery in a 3 mm cradle on the top deck (+120.5 mm).
+
 | quantity | value |
 |---|---|
-| all-up mass | 357 g |
-| body CG above axle | 54.1 mm |
-| body inertia about CG | 8.1e-4 kg·m² |
-| unstable pole | 11.4 rad/s = **1.81 Hz** |
+| all-up mass | 352 g |
+| body CG above axle | 55.7 mm |
+| body CG above floor | 88.2 mm |
+| body inertia about CG | 5.0e-4 kg·m² |
+| unstable pole | 13.1 rad/s = **2.09 Hz** |
 | ground force per unit duty | 4.82 N |
 | torque-speed droop | 6.44 N per m/s |
-| **minimum Kp** | **0.0199 duty/deg** |
+| **minimum Kp** | **0.0197 duty/deg** |
 
 `Kp_min = A / (B · F_max)` is the gain at which the loop is exactly
 neutrally stable — the robot "balances" at any angle forever. Below it the
 pendulum wins; practically you want 3–5× that, which is where 0.09 sits.
+
+The one number the PDF does not give is the battery mass; 64 × 16.5 × 13 mm
+of LiPo is a ~35 g pack, and that is what is used. `python sim/run.py`
+prints the whole budget, so changing one line of `model.py` and re-running
+shows the effect on the CG directly.
 
 ## What the calibration found
 
@@ -57,20 +71,20 @@ Three configurations, all starting from 3° of tilt:
 
 | configuration | result |
 |---|---|
-| original: X-axis read + `Kp(sp−pitch) − Kd·rate` | falls in **0.168 s** |
-| Y-axis fixed, original gains (0.30 / 1.20 / 0.0060) | falls in **0.464 s** |
-| Y-axis fixed + recalibrated (0.090 / 0.150 / 0.0050) | **balances**, settles in 0.08 s |
+| original: X-axis read + `Kp(sp−pitch) − Kd·rate` | falls in **0.148 s** |
+| Y-axis fixed, original gains (0.30 / 1.20 / 0.0060) | falls in **0.364 s** |
+| Y-axis fixed + recalibrated (0.090 / 0.150 / 0.0060) | **balances**, settles in 0.08 s |
 
 Recovery envelope (largest tilt that still recovers):
 
 | | tilt | impulse |
 |---|---|---|
 | original | 0.5° | 0.000 N·m·s |
-| Y-axis only, original gains | 1.0° | 0.044 N·m·s |
-| recalibrated | **15.0°** | 0.069 N·m·s |
+| Y-axis only, original gains | 0.9° | 0.046 N·m·s |
+| recalibrated | **15.1°** | 0.072 N·m·s |
 
-and it holds up under mismatch: 13.4° at 1.4× mass, 14.5° at 1.4× CG
-height, 11.0° at 0.6× torque, 11.3° at 0.6× no-load speed.
+and it holds up under mismatch: 13.4° at 1.4× mass, 14.8° at 1.4× CG
+height, 10.9° at 0.6× torque, 11.6° at 0.6× no-load speed.
 
 Two things worth knowing:
 

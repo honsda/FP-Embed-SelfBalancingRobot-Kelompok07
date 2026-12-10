@@ -217,7 +217,7 @@ core 1, where it can only steal idle time.
 
 ## Tuning, in the only order that works
 
-> The shipped defaults (`Kp 0.090`, `Ki 0.150`, `Kd 0.0050`) are not
+> The shipped defaults (`Kp 0.090`, `Ki 0.150`, `Kd 0.0060`) are not
 > guesses: they come from the V3.6 mass/CG/motor model in `sim/` and are
 > verified against this exact `Pid` class. If your build matches the
 > specification, they should work on the first arm. Tune anyway — every
@@ -236,8 +236,9 @@ core 1, where it can only steal idle time.
    is 0°.
 4. **Kp only.** `i 0` `k 0`. Arm. Raise Kp in 0.01 steps until the robot
    oscillates, then back off ~30 %. For the V3.6 geometry the useful window
-   is roughly **0.05–0.12**; below `Kp_min = 0.020` the pendulum cannot be
-   held at all, and above ~0.15 it overcorrects into a fall.
+   is roughly **0.05–0.09**; below `Kp_min = 0.020` the pendulum cannot be
+   held at all, and above ~0.10 the duty saturates before the robot can
+   catch an 8° lean, so it falls.
 5. **Kd.** Now add `k` in 0.001 steps. It kills the high-frequency wobble.
    Too much and the motors buzz and the robot feels "numb".
 6. **Ki.** Last, and small: `i 0.1` → `i 0.3`. It removes the slow drift

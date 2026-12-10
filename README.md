@@ -44,9 +44,9 @@ Selain firmware, proyek ini menyertakan alat kalibrasi terpisah
 (`test/imu_offset_check`, `test/motor_pwm_test`), model tanaman (*plant model*)
 beserta kalibrasi gain di `sim/`, dan chassis parametrik 100 × 100 mm di
 `cad/`. Hasil simulasi menunjukkan gain bawaan mampu memulihkan kemiringan
-hingga **15°** dan tetap stabil pada ketidakcocokan massa/CG/torsi hingga
-±40 %. Firmware berhasil dibangun dengan penggunaan **RAM 15,1 %** dan
-**flash 25,1 %**.
+hingga **15°** dan tetap seimbang pada ketidakcocokan massa/CG/torsi hingga
+±40 %, dengan batas pemulihan 10,9°–15,1° pada rentang itu. Firmware berhasil
+dibangun dengan penggunaan **RAM 15,1 %** dan **flash 25,1 %**.
 
 ## 2. Latar belakang dan tujuan
 
@@ -203,16 +203,30 @@ Parameter yang dipakai:
 
 | Besaran | Nilai |
 |---|---|
-| Massa total | 357 g |
-| CG di atas poros roda | 54,1 mm (86,6 mm dari lantai) |
-| Inersia tubuh terhadap CG | 8,1 × 10⁻⁴ kg·m² |
-| Kutub tidak stabil | 11,4 rad/s = **1,81 Hz** |
+| Massa total | 352 g |
+| CG di atas poros roda | 55,7 mm (88,2 mm dari lantai) |
+| Inersia tubuh terhadap CG | 5,0 × 10⁻⁴ kg·m² |
+| Kutub tidak stabil | 13,1 rad/s = **2,09 Hz** |
 | Gaya tanah per unit duty | 4,82 N |
-| **Kp minimum** | **0,0199 duty/deg** |
+| **Kp minimum** | **0,0197 duty/deg** |
 
 `Kp_min = A / (B · F_max)` adalah gain saat loop tepat *neutrally stable*
 (robot "seimbang" pada sudut berapa pun). Di bawah nilai itu pendulum menang;
 praktiknya dibutuhkan 3–5× nilai tersebut.
+
+Angka di atas berasal dari *mass budget* yang memakai datum CAD di halaman 2
+[spesifikasi mekanik](docs/Spesifikasi_Mekanik_BalanceBot_V3_6.pdf): poros
+roda `Z = 0`, plat bawah −15…−11, dek tengah 65…69, dek atas 107…111, lantai
+−32,5 mm. Motor TT (badan 70 mm, poros 11 mm dari ujung bawah) menempatkan
+CG-nya di +24 mm; MPU6050 dan DRV8833 duduk di *riser* 8 mm pada plat bawah
+(+3 mm), ESP32 di rel 10 mm dan LM2596 di *standoff* 4 mm pada dek tengah
+(+88 dan +79 mm), baterai di *cradle* 3 mm pada dek atas (+120,5 mm).
+Satu-satunya massa yang tidak tercantum di PDF adalah baterai; pack
+64 × 16,5 × 13 mm setara ±35 g dan itu yang dipakai.
+
+> Massa, CG, dan perilaku balancing **belum diverifikasi fisik**. Semua angka
+> di sini adalah estimasi dari geometri CAD + massa komponen, dan dipakai
+> sebagai titik awal tuning — lihat catatan validasi di halaman 6 PDF.
 
 ### 6.2 Hukum kendali
 
@@ -238,7 +252,7 @@ yaw_correction = TURN_KP · (yaw_rate − yaw_target)
 |---|---:|---|
 | `PID_KP` | 0,090 | throttle per derajat kemiringan |
 | `PID_KI` | 0,150 | throttle per derajat·detik |
-| `PID_KD` | 0,0050 | throttle per derajat/detik |
+| `PID_KD` | 0,0060 | throttle per derajat/detik |
 | `PID_I_LIMIT` | 0,15 | batas integral (di bawah rentang output) |
 | `TURN_KP` | 0,0040 | redaman yaw per derajat/detik |
 | `CONTROL_HZ` | 250 | periode kendali 4 ms |
@@ -360,27 +374,28 @@ Tiga konfigurasi diuji dari kemiringan awal 3°:
 
 | Konfigurasi | Jatuh? | Waktu jatuh | Waktu settle | RMS sudut | Duty puncak |
 |---|---|---|---:|---:|---:|
-| Sumbu X + hukum lama (bawaan awal) | ya | 0,168 s | — | — | — |
-| Sumbu Y, gain lama (0,30 / 1,20 / 0,0060) | ya | 0,464 s | — | — | — |
-| **Sumbu Y + gain baru (0,090 / 0,150 / 0,0050)** | **tidak** | — | **0,08 s** | ~0,1° | 0,54 |
+| Sumbu X + hukum lama (bawaan awal) | ya | 0,148 s | — | — | — |
+| Sumbu Y, gain lama (0,30 / 1,20 / 0,0060) | ya | 0,364 s | — | — | — |
+| **Sumbu Y + gain baru (0,090 / 0,150 / 0,0060)** | **tidak** | — | **0,08 s** | ~0,1° | 0,24 |
 
 Kemampuan pemulihan (kemiringan terbesar yang masih bisa diseimbangkan):
 
 | Konfigurasi | Kemiringan | Impuls |
 |---|---:|---:|
 | Awal (sumbu X) | 0,5° | 0,000 N·m·s |
-| Sumbu Y, gain lama | 1,0° | 0,044 N·m·s |
-| **Sumbu Y + gain baru** | **15,0°** | **0,069 N·m·s** |
+| Sumbu Y, gain lama | 0,9° | 0,046 N·m·s |
+| **Sumbu Y + gain baru** | **15,1°** | **0,072 N·m·s** |
 
 Ketahanan terhadap ketidakcocokan tanaman (*plant mismatch*):
 
 | Kondisi | Kemiringan pulih |
 |---|---:|
-| Nominal | 15,0° |
+| Nominal | 15,1° |
 | Massa ×1,4 | 13,4° |
-| CG ×1,4 | 14,5° |
-| Torsi ×0,6 | 11,0° |
-| *No-load speed* ×0,6 | 11,3° |
+| CG ×1,4 | 14,8° |
+| CG ×0,7 | 8,9° |
+| Torsi ×0,6 | 10,9° |
+| *No-load speed* ×0,6 | 11,6° |
 
 ![Analisis sumbu dan gain](assets/analisis_sumbu_gain.png)
 
@@ -389,8 +404,11 @@ Ketahanan terhadap ketidakcocokan tanaman (*plant mismatch*):
 ![Peta stabilitas Kp–Kd](assets/peta_stabilitas.png)
 
 Peta stabilitas menunjukkan wilayah hijau (loop stabil) cukup lebar di
-sekitar gain bawaan, dan `Kp_min = 0,0199` adalah batas bawah teoretis.
-Nilai `Kp` di bawah ~0,03 dijamin jatuh.
+sekitar gain bawaan, dan `Kp_min = 0,0197` adalah batas bawah teoretis.
+Nilai `Kp` di bawah ~0,03 dijamin jatuh, sedangkan di atas ~0,10 loop mulai
+menabrak saturasi duty saat kemiringan besar sehingga pemulihan 8° gagal.
+Titik operasi 0,090 berada di dalam wilayah hijau dengan margin terhadap
+batas atas itu.
 
 ### 8.3 Keterbatasan IMU-only
 
@@ -413,8 +431,38 @@ Konsekuensi praktis:
 ### 8.4 Chassis
 
 Chassis V3.6 adalah struktur tiga tingkat dengan roda 65 mm, gearbox TT 1:48,
-dan empat kolom *threaded rod* M3. Massa total 357 g dengan CG 54,1 mm di atas
-poros (86,6 mm dari lantai).
+dan empat kolom *threaded rod* M3. Massa total 352 g dengan CG 55,7 mm di atas
+poros (88,2 mm dari lantai) — hasil *mass budget* dari dimensi CAD, bukan
+timbangan.
+
+*Mass budget* lengkap (Z diukur dari poros roda, datum CAD halaman 2 PDF):
+
+| Komponen | Massa (g) | Z (mm) |
+|---|---:|---:|
+| Motor TT ×2 (badan 70 mm) | 60,0 | 24 |
+| Plat bawah (36,4 cm³) | 27,1 | −6 |
+| Dek tengah (34,0 cm³) | 25,3 | 67,2 |
+| Dek atas (25,4 cm³) | 18,9 | 109 |
+| Spacer 76 mm ×4 | 20,7 | 27 |
+| Spacer 38 mm ×4 | 10,3 | 88 |
+| Bracket switch | 1,6 | 74 |
+| ESP32-S3 | 10,0 | 88 |
+| LM2596 | 12,0 | 79 |
+| MPU6050 | 3,0 | 3 |
+| DRV8833 | 3,0 | 3 |
+| Saklar KC011 | 5,0 | 74 |
+| LiPo 2S (estimasi) | 35,0 | 120,5 |
+| *Hardware* M3 + Velcro | 50,0 | 52 |
+| Kabel & konektor | 10,0 | 60 |
+| **Total bodi** | **291,9** | **55,7** |
+| Roda ×2 (di poros) | 60,0 | 0 |
+| **Total keseluruhan** | **351,9** | — |
+
+Massa part cetak dihitung dari volume STL (122,991 cm³ solid = 152,5 g):
+plat dicetak 4 dinding + 30 % *gyroid* sehingga efektif ±0,744 g/cm³
+(±60 % solid), sedangkan spacer dicetak 100 % sehingga tetap 1,24 g/cm³.
+PDF sendiri menegaskan bahwa massa aktual mengikuti hasil *slicing* dan
+penimbangan.
 
 Selain itu, `cad/` menyimpan chassis parametrik lama berukuran 100 × 100 mm
 dengan roda 42 mm — dipakai sebagai studi desain dan tetap dapat dicetak:
@@ -463,7 +511,8 @@ FP-Embed-SelfBalancingRobot-Kelompok07/
 │   └── README.md
 ├── docs/                    # dokumentasi teknis
 │   ├── WIRING.md             # pin map, power tree, catatan keselamatan
-│   └── ARCHITECTURE.md       # desain task/core/ISR + prosedur tuning
+│   ├── ARCHITECTURE.md       # desain task/core/ISR + prosedur tuning
+│   └── Spesifikasi_Mekanik_BalanceBot_V3_6.pdf   # spesifikasi mekanik acuan
 ├── sim/                     # model tanaman + kalibrasi gain (Python)
 ├── cad/                     # chassis parametrik + STL (Python)
 ├── tools/                   # generator gambar laporan
@@ -551,9 +600,10 @@ python cad/generate.py          # STL + preview chassis
 2. Pemisahan tugas FreeRTOS — IMU di core 1, kendali di core 0 — membuat
    loop kendali 250 Hz tetap deterministik walaupun web server dan Wi-Fi
    berjalan di core yang sama dengan tugas *housekeeping*.
-3. Kalibrasi gain berbasis model tanaman menghasilkan peningkatan besar:
-   dari jatuh dalam 0,168 detik menjadi seimbang dengan waktu *settle*
-   0,08 detik dan mampu memulihkan kemiringan 15°.
+3. Kalibrasi gain berbasis model tanaman V3.6 (massa 352 g, CG 55,7 mm,
+   kutub 2,09 Hz) menghasilkan peningkatan besar: dari jatuh dalam 0,148
+   detik menjadi seimbang dengan waktu *settle* 0,08 detik dan mampu
+   memulihkan kemiringan 15°.
 4. Keterbatasan utama adalah ketiadaan encoder: robot dapat menyeimbangkan
    diri dan mengatur laju putar, tetapi tidak dapat menahan posisi atau
    kecepatan tetap.
@@ -572,12 +622,15 @@ python cad/generate.py          # STL + preview chassis
 
 ## 12. Referensi
 
-1. Espressif Systems. *ESP32-S3 Technical Reference Manual*.
-2. InvenSense. *MPU-6000/MPU-6050 Register Map and Descriptions*.
-3. Texas Instruments. *DRV8833 Dual H-Bridge Motor Driver Datasheet*.
-4. Arduino-ESP32 Core Documentation — LEDC, FreeRTOS, Wi-Fi.
-5. Dokumentasi PlatformIO — *Project Configuration* dan *Unit Testing*.
-6. Catatan teknis proyek: [`docs/WIRING.md`](docs/WIRING.md),
+1. BalanceBot Project Documentation. *Spesifikasi Mekanik BalanceBot V3.6
+   (+ revisi spacer)*, 10 Desember 2026 —
+   [`docs/Spesifikasi_Mekanik_BalanceBot_V3_6.pdf`](docs/Spesifikasi_Mekanik_BalanceBot_V3_6.pdf).
+2. Espressif Systems. *ESP32-S3 Technical Reference Manual*.
+3. InvenSense. *MPU-6000/MPU-6050 Register Map and Descriptions*.
+4. Texas Instruments. *DRV8833 Dual H-Bridge Motor Driver Datasheet*.
+5. Arduino-ESP32 Core Documentation — LEDC, FreeRTOS, Wi-Fi.
+6. Dokumentasi PlatformIO — *Project Configuration* dan *Unit Testing*.
+7. Catatan teknis proyek: [`docs/WIRING.md`](docs/WIRING.md),
    [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
    [`sim/README.md`](sim/README.md), [`cad/design_notes.md`](cad/design_notes.md).
 

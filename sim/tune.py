@@ -35,12 +35,14 @@ SCENARIOS = [
     ("bias1dps", dict(th0=1.0, push=None, bias=1.0, secs=8)),
 ]
 
-# +-30 % mismatch on the numbers a hobbyist can only estimate
+# +-40 % mismatch on the numbers a hobbyist can only estimate
 MISMATCH = [
-    ("heavy", dict(mass=1.30, cg=1.0, torque=1.0, speed=1.0)),
-    ("highCG", dict(mass=1.0, cg=1.30, torque=1.0, speed=1.0)),
-    ("weak", dict(mass=1.0, cg=1.0, torque=0.70, speed=1.0)),
-    ("slow", dict(mass=1.0, cg=1.0, torque=1.0, speed=0.70)),
+    ("heavy", dict(mass=1.40, cg=1.0, torque=1.0, speed=1.0)),
+    ("light", dict(mass=0.70, cg=1.0, torque=1.0, speed=1.0)),
+    ("highCG", dict(mass=1.0, cg=1.40, torque=1.0, speed=1.0)),
+    ("lowCG", dict(mass=1.0, cg=0.70, torque=1.0, speed=1.0)),
+    ("weak", dict(mass=1.0, cg=1.0, torque=0.60, speed=1.0)),
+    ("slow", dict(mass=1.0, cg=1.0, torque=1.0, speed=0.60)),
 ]
 
 
