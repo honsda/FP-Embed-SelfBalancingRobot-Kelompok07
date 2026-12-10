@@ -34,6 +34,11 @@ void setDrive(float leanDeg, float yawDps);
 /* True while a remote-control stream is arriving. */
 bool rcActive();
 
+/* Bench test: drive both wheels open loop for 3 s, then coast.
+ * Disarms first; any arm/disarm request cancels it. Used to prove the
+ * drivetrain works when the robot "does not move". */
+void testMotors(float duty);
+
 /* Control-loop timing diagnostics. jitterUs() is the worst deviation from
  * the 4 ms period in the last second - the number to watch once Wi-Fi is
  * running on the same core. */

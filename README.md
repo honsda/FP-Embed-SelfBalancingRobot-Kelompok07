@@ -284,6 +284,13 @@ yaw_correction = TURN_KP · (yaw_rate − yaw_target)
 * **Integral** menghapus kesalahan sudut permanen akibat bias giroskop atau
   CG yang tidak tepat. Tanpa `Ki`, robot tetap akan jatuh meskipun P dan D
   bagus.
+* **Integral digerbangi (anti-windup).** Karena tidak ada umpan balik roda,
+  galat 0,1° yang menetap sudah cukup membuat integrator mentok di
+  `PID_I_LIMIT` dan berubah menjadi dorongan tetap ~15 % duty — robot lalu
+  melaju sampai jatuh. Integrator hanya berjalan bila `|error| >
+  PID_I_BAND_DEG` (0,5°) dan meluruh dengan tetapan waktu 1/`PID_I_LEAK_HZ`
+  (0,5 s) saat galat lebih kecil. Terukur di perangkat: `out` kini bertahan
+  di ±0,01, bukan merangkak ke 0,16.
 * **Redaman yaw** memanfaatkan giroskop Z; tidak ada odometri, sehingga
   heading hanya stabil jangka pendek.
 
@@ -295,6 +302,8 @@ yaw_correction = TURN_KP · (yaw_rate − yaw_target)
 | `PID_KI` | 0,150 | throttle per derajat·detik |
 | `PID_KD` | 0,0060 | throttle per derajat/detik |
 | `PID_I_LIMIT` | 0,15 | batas integral (di bawah rentang output) |
+| `PID_I_BAND_DEG` | 0,5 | di bawah galat ini integrator tidak mengisi |
+| `PID_I_LEAK_HZ` | 2,0 | laju luruh integrator di dalam pita (τ = 0,5 s) |
 | `TURN_KP` | 0,0040 | redaman yaw per derajat/detik |
 | `CONTROL_HZ` | 250 | periode kendali 4 ms |
 | `IMU_SAMPLE_HZ` | 500 | periode sampel 2 ms |
@@ -406,8 +415,8 @@ pitch:1.23,rate:-2.1,sp:0.00,out:0.043,L:0.03,R:0.05,jitter:84,hz:249.8
 
 | Metrik | Nilai |
 |---|---|
-| RAM | 49.596 byte / 327.680 byte (**15,1 %**) |
-| Flash | 838.229 byte / 3.342.336 byte (**25,1 %**) |
+| RAM | 49.628 byte / 327.680 byte (**15,1 %**) |
+| Flash | 838.889 byte / 3.342.336 byte (**25,1 %**) |
 | Waktu build bersih | ± 43 detik |
 | Target | `esp32-s3-devkitc-1`, Arduino framework, platform `espressif32 @ 6.13.0` |
 
@@ -737,6 +746,7 @@ curl "http://192.168.4.1/api/drive?l=2.5&y=0"
 | `c` | kalibrasi ulang giroskop (pegang diam) |
 | `s` | *dump* status |
 | `p0.35` / `i1.2` / `k0.006` | ubah `Kp` / `Ki` / `Kd` langsung |
+| `m0.3` | uji motor *open loop* 30 % selama 3 detik; `m` menghentikan |
 | `v` | aktif/matikan stream Serial Plotter |
 | `x` | matikan Wi-Fi (robot tetap berjalan) |
 | `?` | bantuan |

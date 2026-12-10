@@ -61,6 +61,10 @@ uint32_t s_faults = 0;
 bool     s_armed  = false;
 BotMode  s_mode   = BotMode::BOOT;
 
+/* Bench motor test from the serial console (m<duty>, 3 s, auto-stop). */
+int64_t  s_testUntil = 0;
+float    s_testDuty  = 0.0f;
+
 /* Auto-arm: offered once, right after boot. See config.h. */
 #if AUTO_ARM
 bool    s_autoArm     = true;
@@ -204,6 +208,7 @@ void updateRemote(const int64_t now) {
 void handleCommands(const ImuState& imu) {
   bool want = false;
   if (shared::takeArmRequest(&want)) {
+    s_testUntil = 0;          /* a human command cancels any bench test */
 #if AUTO_ARM
     /* A human decision always wins over the boot-time offer. */
     s_autoArm   = false;
@@ -264,6 +269,22 @@ void step() {
   }
   if (s_mode == BotMode::FAILSAFE) {
     s_mode = BotMode::DISARMED;
+  }
+
+  /* ---- bench motor test: open loop, 3 s, auto-stop ---- */
+  if (s_testUntil != 0) {
+    if (now < s_testUntil) {
+      s_outL = s_outR = s_testDuty;
+      s_mode = BotMode::DISARMED;
+      s_left.set(s_testDuty);
+      s_right.set(s_testDuty);
+      publish();
+      return;
+    }
+    s_testUntil = 0;
+    s_left.coast();
+    s_right.coast();
+    logq::writef("[ctl] motor test done");
   }
 
   tryAutoArm(imu, now);
@@ -347,6 +368,8 @@ void begin() {
   g.outMin = -1.0f;
   g.outMax = 1.0f;
   g.dLpfHz = 20.0f;
+  g.iDeadband = PID_I_BAND_DEG;
+  g.iLeakHz   = PID_I_LEAK_HZ;
   s_pid.configure(g);
 
   s_left.begin(PIN_L_IN1, PIN_L_IN2, MOTOR_L_INVERT);
@@ -391,6 +414,20 @@ void setDrive(float leanDeg, float yawDps) {
 }
 
 bool rcActive() { return s_rcOk; }
+
+void testMotors(float duty) {
+  if (duty == 0.0f) {
+    s_testUntil = 0;
+    s_left.coast();
+    s_right.coast();
+    logq::writef("[ctl] motor test stopped");
+    return;
+  }
+  disarm("motor test");
+  s_testDuty  = clampf(duty, -0.5f, 0.5f);
+  s_testUntil = esp_timer_get_time() + 3000000;
+  logq::writef("[ctl] motor test %+.2f for 3 s", s_testDuty);
+}
 
 uint32_t jitterUs() { return s_jitterLast; }
 float    loopHz() { return s_hz; }

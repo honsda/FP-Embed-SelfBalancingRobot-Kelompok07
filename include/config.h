@@ -134,6 +134,14 @@ constexpr bool MOTOR_R_INVERT = false;
 #define PID_I_LIMIT       0.15f    // must stay below the output range
 #define TURN_KP           0.0040f  // yaw damping, throttle per deg/s
 
+/* Integral gating - see pid.h. The chassis has no wheel feedback, so a
+ * persistent 0.1 deg error is enough for the integrator to reach
+ * PID_I_LIMIT and become a constant 15% duty push (the robot then drives
+ * away until it falls). The integrator now only runs outside a 0.5 deg
+ * band and bleeds out with a 0.5 s time constant inside it. */
+#define PID_I_BAND_DEG    0.5f
+#define PID_I_LEAK_HZ     2.0f
+
 #define TILT_CUTOFF_DEG   45.0f    // beyond this: disarm + coast
 #define ARM_TILT_DEG      10.0f    // only arm when near upright
 #define ARM_RATE_DPS      60.0f

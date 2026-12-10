@@ -42,6 +42,12 @@ struct PidGains {
   float iMin = -1, iMax = 1;
   float outMin = -1, outMax = 1;
   float dLpfHz = 20.0f;  // low-pass on the rate input
+  /* Integral gating. An IMU-only robot has no wheel feedback: a 0.1 deg
+   * standing error would otherwise ramp the integrator into its limit and
+   * turn into a constant 15% duty push. Below iDeadband the integrator
+   * decays at iLeakHz instead of growing. */
+  float iDeadband = 0.0f;  // deg; 0 disables the gate
+  float iLeakHz = 0.0f;    // 1/s; 0 disables the leak
 };
 
 class Pid {
@@ -70,8 +76,16 @@ class Pid {
     const float raw = _p + _i + _d;
     const bool  pushingUp   = (raw < _g.outMax) || (err < 0.0f);
     const bool  pushingDown = (raw > _g.outMin) || (err > 0.0f);
-    if (pushingUp && pushingDown) {
-      _i = clampf(_i + _g.ki * err * dt, _g.iMin, _g.iMax);
+
+    float iErr = err;
+    if (_g.iDeadband > 0.0f && fabsf(iErr) < _g.iDeadband) iErr = 0.0f;
+
+    if (iErr != 0.0f) {
+      if (pushingUp && pushingDown) {
+        _i = clampf(_i + _g.ki * iErr * dt, _g.iMin, _g.iMax);
+      }
+    } else if (_g.iLeakHz > 0.0f) {
+      _i *= 1.0f - clampf(_g.iLeakHz * dt, 0.0f, 1.0f);
     }
 
     return clampf(_p + _i + _d, _g.outMin, _g.outMax);

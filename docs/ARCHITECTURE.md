@@ -118,9 +118,17 @@ Notes:
   the output is not saturated in the direction the error is pushing. The
   clamp must stay below the output range, or the loop can wind up and then
   spend a second unwinding.
+* **The integrator is gated.** Anti-windup on the *output* is not enough
+  here: the output never saturates on a balancing robot, so a 0.1° standing
+  error ramps the integrator into its 0.15 limit in ~10 s and then acts as
+  a constant 15% duty push. Bench log: `pitch +0.86, sp +0.76, out +0.159`.
+  The integrator therefore only runs outside `PID_I_BAND_DEG` (0.5°) and
+  leaks at `PID_I_LEAK_HZ` (2/s) inside it. The same pose then reads
+  `out +0.01` indefinitely.
 * **Ki is not optional.** With `Ki = 0` the simulation falls over even with
   a perfectly good P and D: a small gyro bias or a CG offset leaves a
-  standing angle error that nothing else removes.
+  standing angle error that nothing else removes. The gate above keeps
+  that correction without letting it become a velocity command.
 
 ### Steering
 

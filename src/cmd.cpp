@@ -39,6 +39,7 @@ String help() {
       "  t<v>   set target pitch in degrees, e.g. t1.5\n"
       "  c      calibrate gyro (hold still)\n"
       "  s      status\n"
+      "  m<v>   motor test, both wheels v duty for 3 s (e.g. m0.3)\n"
       "  p<v>   set Kp    i<v>  set Ki    k<v>  set Kd\n"
       "  v      toggle the serial plot stream\n"
       "  x      turn Wi-Fi off (dashboard link dies, robot keeps running)\n"
@@ -104,6 +105,14 @@ String execute(const char* line) {
     case 'v':
       s_stream = !s_stream;
       return String("plot stream ") + (s_stream ? "on\n" : "off\n");
+
+    case 'm': {
+      const float v = argFloat(s);
+      control::testMotors(v);
+      char b[64];
+      snprintf(b, sizeof(b), "motor test %+.2f (3 s); 'm' alone stops\n", v);
+      return String(b);
+    }
 
     case 'p':
     case 'i':
