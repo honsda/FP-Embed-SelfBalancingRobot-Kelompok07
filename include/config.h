@@ -42,9 +42,8 @@
 #define IMU_ADDR       0x68
 #define PIN_IMU_INT    10          // MPU6050 INT -> data-ready pulse.
                                    // Strongly recommended: without it the IMU
-                                   // task falls back to polling (samples still
-                                   // arrive, but not locked to the sensor and
-                                   // irq_misses climbs every loop).
+                                   // task falls back to polling (~370 Hz on the
+                                   // bench) instead of the sensor's 500 Hz.
 
 #define IMU_SAMPLE_HZ  500         // 1000 Hz / (1 + SMPLRT_DIV)
 #define IMU_LPF_TAU_S  0.35f       // complementary filter time constant

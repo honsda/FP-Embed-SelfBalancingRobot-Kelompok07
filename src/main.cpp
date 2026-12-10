@@ -43,7 +43,8 @@ void startImuAndControl() {
   imu::startTask();
 
   if (!imu::waitReady(6000)) {
-    Serial.println("!! calibration timed out - continuing anyway.");
+    Serial.println("! IMU not ready after 6 s - it keeps calibrating in the "
+                   "background (check the INT wire)");
   }
   imu::printInfo();
 

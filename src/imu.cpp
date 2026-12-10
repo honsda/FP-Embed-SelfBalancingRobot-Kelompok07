@@ -73,11 +73,17 @@ uint8_t  s_whoAmI = 0;
  * after calibration, the INT wire is missing and we are polling. */
 volatile bool s_irqSeen = false;
 
-/* Safety-net timeout for the data-ready wait: three sample periods, so a
- * single lost pulse does not stall the loop, but a dead INT line still
- * falls back to polling instead of hanging forever. */
+/* Safety-net timeout for the data-ready wait. When the INT wire is fitted
+ * the notification wakes us long before this; when it is not, the timeout
+ * IS the sample clock, so it must be one sample period and not three -
+ * otherwise polling mode runs at ~125 Hz instead of ~400 Hz. */
 constexpr uint32_t kSampleMs = 1000u / (uint32_t)IMU_SAMPLE_HZ;
-constexpr TickType_t kWaitTicks = pdMS_TO_TICKS(kSampleMs * 3u + 1u);
+constexpr TickType_t kWaitTicks = pdMS_TO_TICKS(kSampleMs);
+
+/* Calibration uses the same period. The old 10 ms wait made the 800-sample
+ * average take 8 s on a board without the INT wire, which blew through the
+ * 6 s waitReady() budget and printed a scary "calibration timed out". */
+constexpr TickType_t kCalibWaitTicks = pdMS_TO_TICKS(kSampleMs);
 
 /* ----------------------------- I2C ----------------------------- */
 
@@ -151,7 +157,7 @@ bool calibrateGyro() {
 
   while (n < CALIB_SAMPLES && attempt < CALIB_SAMPLES * 4) {
     attempt++;
-    xTaskNotifyWait(0, 0, nullptr, pdMS_TO_TICKS(10));
+    xTaskNotifyWait(0, 0, nullptr, kCalibWaitTicks);
 
     Raw r;
     if (!readRaw(r)) continue;
@@ -324,10 +330,16 @@ bool begin(bool verbose) {
     return false;
   }
   s_whoAmI = who;
-  if (verbose && who != 0x68) {
-    /* 0x68 = MPU6050. 0x70/0x71/0x73 are MPU6500/9250 clones with a
-     * compatible register map; anything else is a different chip. */
-    Serial.printf("[imu] WARNING: WHO_AM_I = 0x%02X (expected 0x68)\n", who);
+  if (verbose) {
+    /* 0x68 = MPU6050. 0x70/0x71/0x73 are MPU6500/MPU9250/MPU9255 parts with
+     * a compatible register map and the same WHO_AM_I-independent init. */
+    if (who == 0x70 || who == 0x71 || who == 0x73) {
+      Serial.printf("[imu] WHO_AM_I = 0x%02X -> MPU6500/9250 compatible\n",
+                    who);
+    } else if (who != 0x68) {
+      Serial.printf("[imu] WARNING: WHO_AM_I = 0x%02X (expected 0x68, "
+                    "0x70, 0x71 or 0x73)\n", who);
+    }
   }
 
   if (!writeReg(R_PWR_MGMT_1, 0x80)) return false;  // device reset

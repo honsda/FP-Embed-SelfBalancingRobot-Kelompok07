@@ -48,9 +48,11 @@ and no load** — a buck that powers up at 12 V will kill the S3 instantly.
 
 Your plan leaves INT unconnected. That works, but it changes the timing:
 without INT the IMU task cannot be clocked by the sensor, so it falls back
-to polling and `irq_misses` increments on every sample. The robot still
-runs, but the loop is no longer locked to the sensor's own 500 Hz, which
-shows up as a little extra jitter in the pitch estimate.
+to polling at one-sample-period intervals. Measured on the actual board
+(MPU6500-compatible, `WHO_AM_I 0x70`, no INT wire) that is **~370 Hz**,
+enough for the 250 Hz control loop; `irq_misses` simply counts the polls.
+The loop is no longer locked to the sensor's own 500 Hz, which shows up as
+a little extra jitter in the pitch estimate.
 
 Wiring one jumper — **MPU6050 INT → GPIO 10** — is a two-minute fix and
 restores the interrupt-driven design the firmware is built around. The

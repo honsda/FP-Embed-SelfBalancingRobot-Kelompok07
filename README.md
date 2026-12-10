@@ -122,9 +122,10 @@ yang bersaing dengan jaringan — dan tidak pernah berbagi core dengan tugas IMU
   sampel. ISR hanya memanggil `vTaskNotifyGiveFromISR()`; tidak ada I2C di
   dalam ISR. Dengan cara ini laju sampel mengikuti laju chip, bukan timer
   perangkat lunak.
-* **Tanpa INT, firmware tetap berjalan** dengan *polling* dan memberi
-  peringatan `no INT pulse seen` saat boot. Akurasi laju sampel sedikit
-  menurun, tetapi robot tetap bisa dipakai.
+* **Tanpa INT, firmware tetap berjalan** dengan *polling* tiap satu periode
+  sampel (terukur ≈ 370 Hz pada board ini) dan memberi peringatan
+  `no INT pulse seen` saat boot. Akurasi laju sampel sedikit menurun,
+  tetapi robot tetap bisa dipakai.
 * **Timeout 30 ms.** Jika data IMU lebih tua dari 30 ms, mode berubah menjadi
   `FAILSAFE` dan motor *coast*.
 
@@ -367,7 +368,7 @@ pitch:1.23,rate:-2.1,sp:0.00,out:0.043,L:0.03,R:0.05,jitter:84,hz:249.8
 | Metrik | Nilai |
 |---|---|
 | RAM | 49.580 byte / 327.680 byte (**15,1 %**) |
-| Flash | 837.461 byte / 3.342.336 byte (**25,1 %**) |
+| Flash | 837.597 byte / 3.342.336 byte (**25,1 %**) |
 | Waktu build bersih | ± 43 detik |
 | Target | `esp32-s3-devkitc-1`, Arduino framework, platform `espressif32 @ 6.13.0` |
 
@@ -466,6 +467,29 @@ plat dicetak 4 dinding + 30 % *gyroid* sehingga efektif ±0,744 g/cm³
 (±60 % solid), sedangkan spacer dicetak 100 % sehingga tetap 1,24 g/cm³.
 PDF sendiri menegaskan bahwa massa aktual mengikuti hasil *slicing* dan
 penimbangan.
+
+### 8.5 Validasi firmware di perangkat
+
+Firmware di-*flash* ke board ESP32-S3 via COM15 (CH343) dan log boot-nya
+diambil langsung dari port serial. Yang terukur:
+
+| Parameter | Hasil |
+|---|---|
+| `WHO_AM_I` | `0x70` → MPU6500/MPU9250-compatible (bukan 0x68) |
+| Kalibrasi giroskop (800 sampel) | ±2 detik; bias x −9,25 / y +0,79 / z −2,76 dps |
+| Laju sampling IMU | 1,99–2,7 ms/sampel (≈ 370–500 Hz) |
+| Loop kendali | **250,0 Hz** konsisten |
+| Jitter tick | 48–234 µs dengan Wi-Fi AP aktif |
+| `faults` selama 11 detik | 0 |
+| Mode saat diam | `DISARMED`, pitch +1,3…+1,5° (chassis sedikit miring) |
+| Boot lengkap sampai `[boot] ready` | < 2,5 detik |
+
+Baris `[blynk] disabled (BLYNK_ENABLED 0)` dan `[web] AP "BalanceBot"`
+muncul di log, memastikan kedua jalur remote berada pada kondisi yang
+diharapkan. Pin INT MPU6050 belum terpasang, sehingga firmware jatuh ke
+mode *polling* dan mencetak peringatan yang jelas; tanpa perbaikan
+*timeout* 2 ms, mode ini hanya menghasilkan ~125 Hz — lihat catatan di
+`docs/WIRING.md`.
 
 Selain itu, `cad/` menyimpan chassis parametrik lama berukuran 100 × 100 mm
 dengan roda 42 mm — dipakai sebagai studi desain dan tetap dapat dicetak:
