@@ -31,3 +31,13 @@ class Motor {
   float   _out = 0.0f;
   int64_t _lastUs = 0;
 };
+
+/* Runtime trim of the drive model, so the robot can be calibrated from the
+ * dashboard instead of by reflashing. Both are global: there are only two
+ * motors and they must share one stiction model. */
+namespace motor {
+void  setKick(float duty);   // minimum duty that moves the wheels
+float kick();
+void  setSlew(float perSec); // duty units per second
+float slew();
+}  // namespace motor

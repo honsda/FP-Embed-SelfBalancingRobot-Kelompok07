@@ -143,7 +143,8 @@ void tryAutoArm(const ImuState& imu, const int64_t now) {
 
   const float tilt = fabsf(imu.pitch - effectiveSetpoint());
   bool upright = (tilt < ARM_TILT_DEG) &&
-                 (fabsf(imu.pitchRate) < ARM_RATE_DPS);
+                 (fabsf(imu.pitchRate) < ARM_RATE_DPS) &&
+                 (imu.az > ARM_MIN_AZ_G);
 #if AUTO_TRIM
   /* the automatic path needs a plausible upright reading, because it
    * makes it the new zero */
@@ -262,14 +263,22 @@ void step() {
   const bool stale = !imu.valid || (now - imu.t_us) > IMU_TIMEOUT_US;
   if (stale) {
     if (s_mode != BotMode::FAILSAFE) {
+      const bool wasArmed = s_armed;
       s_faults++;
       s_mode = BotMode::FAILSAFE;
       logq::writef("[ctl] FAILSAFE: no IMU data -> coasting");
       s_armed = false;
       s_pid.reset();
 #if AUTO_ARM
-      s_autoArm   = false;
-      s_uprightUs = 0;
+      /* Only a fault while actually balancing cancels the standing offer.
+       * A flash write during a dump or a trace flush can make the IMU look
+       * dead for a moment while the robot is parked on the bench; letting
+       * that cancel auto-arm is what kept the robot from ever arming
+       * again after a battery session. */
+      if (wasArmed) {
+        s_autoArm   = false;
+        s_uprightUs = 0;
+      }
 #endif
     }
     s_outL = s_outR = 0.0f;

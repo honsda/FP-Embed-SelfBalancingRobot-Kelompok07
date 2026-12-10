@@ -36,6 +36,13 @@ void requestCalibration();
 /* Treat the current pitch as 0 deg (mechanical mounting offset). */
 void requestZeroPitch();
 
+/* Complementary-filter time constant in seconds. Large = trust the gyro.
+ * Live-tunable so the loop can be re-tuned from the dashboard without a
+ * reflash: the accelerometer feels the cart's own acceleration, so this is
+ * the knob that decides whether the controller fights its own output. */
+void  setFilterTau(float s);
+float filterTau();
+
 /* Diagnostics for the boot banner. */
 void printInfo();
 

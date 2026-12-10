@@ -5,6 +5,7 @@
 #include "cmd.h"
 #include "config.h"
 #include "control.h"
+#include "flightlog.h"
 #include "logq.h"
 #include "state.h"
 
@@ -23,8 +24,10 @@ namespace {
 char     s_line[48];
 uint8_t  s_len = 0;
 uint32_t s_lastPrint = 0;
+uint32_t s_lastLog = 0;
 uint32_t s_lastStatus = 0;
 int64_t  s_lastUs = 0;
+bool     s_raw = false;
 
 void blink() {
   static uint32_t last = 0;
@@ -46,6 +49,9 @@ void blink() {
 }  // namespace
 
 namespace telemetry {
+
+void setRaw(bool on) { s_raw = on; }
+bool rawOn() { return s_raw; }
 
 void begin() {
   pinMode(PIN_LED, OUTPUT);
@@ -78,6 +84,17 @@ void poll() {
 
   const uint32_t now = millis();
 
+  /* ---- flight recorder ----
+   * Advance the phase instead of stamping `now`: with a 1 ms loop tick the
+   * plain `s_lastLog = now` quantises a 10 ms period up to 11 ms, which
+   * silently turns 100 Hz into 91 Hz. */
+  const uint32_t logPeriod = 1000 / FLIGHTLOG_HZ;
+  if (now - s_lastLog >= logPeriod) {
+    s_lastLog += logPeriod;
+    if (now - s_lastLog > 5 * logPeriod) s_lastLog = now;  // resync after a stall
+    flightlog::record(now, shared::imuSnapshot(), shared::driveSnapshot());
+  }
+
   /* ---- plot stream ---- */
   if (cmd::streamOn() && now - s_lastPrint >= (1000 / TELEMETRY_HZ)) {
     s_lastPrint = now;
@@ -92,6 +109,10 @@ void poll() {
                   m.pitch, m.pitchRate, control::setpoint(),
                   d.pidOut, d.throttleL, d.throttleR,
                   (unsigned long)control::jitterUs(), hz);
+    if (s_raw) {
+      Serial.printf("raw:%.3f,%.3f,%.3f,gx:%.1f,gy:%.1f,gz:%.1f,r:%.1f\n",
+                    m.ax, m.ay, m.az, m.gx, m.gy, m.gz, m.roll);
+    }
   }
 
   /* ---- status line every 2 s ---- */

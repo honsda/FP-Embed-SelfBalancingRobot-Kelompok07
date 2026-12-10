@@ -64,6 +64,12 @@ float s_pitchZero = 0.0f;
 float s_pitch  = 0.0f;
 float s_roll   = 0.0f;
 float s_lastDt = 0.001f;
+/* Complementary-filter time constant, live-tunable (see imu::setFilterTau).
+ * Large tau = trust the gyro, small tau = trust the accelerometer. This is
+ * the single most important knob on this chassis: the accelerometer feels
+ * the cart's own acceleration, so a small tau feeds the controller's own
+ * output back into its angle estimate. */
+float s_lpfTau = IMU_LPF_TAU_S;
 
 uint32_t s_seq    = 0;
 uint32_t s_misses = 0;
@@ -252,13 +258,18 @@ void task(void*) {
 
     /* Complementary filter: trust the gyro over the short term, let the
      * accelerometer pull out the drift over IMU_LPF_TAU_S. */
-    const float alpha = IMU_LPF_TAU_S / (IMU_LPF_TAU_S + dt);
+    const float alpha = s_lpfTau / (s_lpfTau + dt);
     s_pitch = alpha * (s_pitch + IMU_PITCH_SIGN * gy * dt) +
               (1.0f - alpha) * accPitch;
     s_roll  = alpha * (s_roll + gx * dt) + (1.0f - alpha) * accRoll;
 
     ImuState st;
     st.pitch     = s_pitch - s_pitchZero;
+    /* Accelerometer-only tilt, with the same zero as `pitch`. The two drift
+     * apart whenever the chassis accelerates, because the accelerometer
+     * feels the cart's own motion - that difference is the tell-tale of the
+     * feedback leak in the flight trace. */
+    st.accPitch  = accPitch - s_pitchZero;
     st.pitchRate = gyroRate;
     st.roll      = s_roll;
     st.yawRate   = gz;
@@ -304,6 +315,9 @@ void printScan() {
 /* ============================ public ============================ */
 
 namespace imu {
+
+void  setFilterTau(float s) { s_lpfTau = clampf(s, 0.05f, 10.0f); }
+float filterTau() { return s_lpfTau; }
 
 int scan(uint8_t* out, int max) {
   int n = 0;
@@ -358,8 +372,13 @@ bool begin(bool verbose) {
   const int div = (1000 / IMU_SAMPLE_HZ) - 1;
   writeReg(R_SMPLRT_DIV, (uint8_t)clampf((float)div, 0, 255));
 
-  writeReg(R_GYRO_CONFIG, 0x08);   // +-500 dps
-  writeReg(R_ACCEL_CONFIG, 0x10);  // +-4 g
+  writeReg(R_GYRO_CONFIG, 0x08);   // FS_SEL  = 1 -> +-500 dps
+  /* AFS_SEL is bits 4:3, so +-4 g (AFS_SEL = 1) is 0x08. This used to say
+   * 0x10, which is AFS_SEL = 2 (+-8 g): every reading came out at half of
+   * the true g, i.e. a resting robot measured |a| = 0.51 g instead of 1.00.
+   * atan2() is scale invariant so the tilt angle survived, but the
+   * resolution was halved for no reason. */
+  writeReg(R_ACCEL_CONFIG, 0x08);  // +-4 g
 
   /* Active-high, push-pull, 50 us pulse, cleared on any register read. */
   writeReg(R_INT_PIN_CFG, 0x00);

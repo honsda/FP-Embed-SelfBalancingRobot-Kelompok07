@@ -3,6 +3,7 @@
 #include "blynkcloud.h"
 #include "config.h"
 #include "control.h"
+#include "flightlog.h"
 #include "imu.h"
 #include "logq.h"
 #include "state.h"
@@ -91,6 +92,7 @@ void setup() {
   }
 
   telemetry::begin();
+  flightlog::begin();
   webui::begin();
   blynkcloud::begin();   // no-op unless BLYNK_ENABLED 1
   s_lastProbe = millis();

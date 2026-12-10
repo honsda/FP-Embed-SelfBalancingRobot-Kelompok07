@@ -24,7 +24,8 @@ enum class BotMode : uint8_t {
 const char* modeName(BotMode m);
 
 struct ImuState {
-  float    pitch;      // deg, + = leaning forward
+  float    pitch;      // deg, + = leaning forward (fused)
+  float    accPitch;   // deg, same sign/zero as pitch, accelerometer only
   float    pitchRate;  // deg/s, + = tipping forward
   float    roll;       // deg
   float    yawRate;    // deg/s

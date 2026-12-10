@@ -46,8 +46,19 @@
                                    // bench) instead of the sensor's 500 Hz.
 
 #define IMU_SAMPLE_HZ  500         // 1000 Hz / (1 + SMPLRT_DIV)
-#define IMU_LPF_TAU_S  0.35f       // complementary filter time constant
-#define IMU_TIMEOUT_US 30000       // no sample for 30 ms => failsafe
+/* 3 s, not 0.25 s. The accelerometer cannot distinguish gravity from the
+ * cart's own acceleration: ay = g*sin(theta) + a*cos(theta), and this
+ * chassis only manages ~1.5 m/s^2 at full duty, so a hard correction drags
+ * the tilt estimate by up to 8 deg - always in the direction that makes a
+ * fall look steeper, which is positive feedback at the filter's crossover.
+ * A long tau keeps the gyro (clean, bias < 1 dps) in charge and lets the
+ * accelerometer only trim slow drift: 1 deg of accelerometer error pulls
+ * the estimate at 1/tau = 0.33 dps instead of 4 dps. */
+#define IMU_LPF_TAU_S  3.0f        // complementary filter time constant
+#define IMU_TIMEOUT_US 120000      // no sample for 120 ms => failsafe
+                                   // (a LittleFS write stalls every core
+                                   // for up to ~50 ms, so 30 ms made the
+                                   // recorder look like a dead sensor)
 
 /* ---------------------------------------------------------------------
  *  IMU MOUNTING / AXIS CONVENTION
@@ -89,9 +100,16 @@ constexpr float IMU_PITCH_SIGN = 1.0f;
 #define PWM_HZ        20000
 #define PWM_BITS      10           // 0..1023
 
-#define MOTOR_DEADBAND   0.03f     // below this, treat as "stop"
-#define MOTOR_KICK       0.10f     // minimum duty once moving (stiction)
-#define MOTOR_SLEW_PER_S 8.0f      // duty units per second
+/* Drive model. The flight trace says the wheels need ~8 % duty to break
+ * away and that the chassis only reaches ~1.5 m/s^2 at full duty, so the
+ * usable control range is small and the lurch people feel is the step from
+ * coast to MOTOR_KICK. Kick and slew are live-tunable from the dashboard
+ * (`j` and `w`); these are the values a fresh boot starts with. */
+#define MOTOR_DEADBAND   0.015f    // below this, treat as "stop"
+#define MOTOR_KICK       0.080f    // minimum duty that moves the wheels
+#define MOTOR_SLEW_PER_S 25.0f     // duty units per second - a limit for the
+                                   // gearbox, not a lag: 6/s took 0.33 s to
+                                   // reverse, which is what felt "delayed"
 
 constexpr bool MOTOR_L_INVERT = false;   // flip if a wheel runs backwards
 constexpr bool MOTOR_R_INVERT = false;
@@ -117,24 +135,36 @@ constexpr bool MOTOR_R_INVERT = false;
 /* ---------------------------------------------------------------------
  *  CONTROL
  *
- *  Gains are calibrated for the V3.6 plant, not guessed. The mechanical
- *  spec gives 65 mm wheels, 1:48 TT gearboxes (~0.8 kg.cm stall at 6 V)
- *  and a ~352 g all-up mass with the CG 56 mm above the axle (88 mm above
- *  the floor). That is an unstable pole at 2.09 Hz and 4.82 N of ground
- *  force per unit duty.
+ *  The mechanical spec (65 mm wheels, 1:48 TT gearbox, ~352 g, CG 56 mm
+ *  above the axle) predicts a 2.09 Hz unstable pole and 4.82 N of ground
+ *  force per unit duty. The flight recorder says the real machine is far
+ *  softer: the angle takes ~1 s to double after release, and at full duty
+ *  the chassis only reaches ~1.5 m/s^2, i.e. about 0.5 N per unit duty -
+ *  roughly 10x less than the geometry predicts, most likely wheel slip on
+ *  a smooth floor plus the buck converter's current limit. There is no
+ *  encoder, so the loop cannot tell "rolling" from "slipping".
  *
- *  The minimum Kp that can even hold the pendulum up is
- *      Kp_min = A / (B * F_max) = 0.020 duty/deg
- *  so anything below ~0.03 is guaranteed to fall. The values below give a
- *  closed loop around 3 Hz with ~0.8 damping and recover a 15 deg tilt.
+ *  Practical consequences, both visible in flight7.csv:
+ *    - authority is marginal: full duty is barely enough to arrest a
+ *      10 deg lean, which is why every run dies between 10 and 25 deg;
+ *    - the loop must react on the gyro, not the accelerometer (see
+ *      IMU_LPF_TAU_S above), because the accelerometer is dragged by the
+ *      cart's own acceleration right when the robot needs a true angle.
+ *
+ *  Kp/Kd below are tuned for "react now": Kd on the clean gyro rate is
+ *  what makes a small deviation produce an immediate wheel response, while
+ *  the slew limit keeps the gearbox from being shocked.
  *
  *  Reproduce with:  python sim/run.py    (see sim/README.md)
  * ------------------------------------------------------------------- */
 #define CONTROL_HZ        250      // must divide 1000 evenly
-#define PID_KP            0.090f   // throttle per degree of tilt
-#define PID_KI            0.150f   // throttle per deg*s (trims slow drift)
-#define PID_KD            0.0060f  // throttle per deg/s (acts on gyro)
-#define PID_I_LIMIT       0.15f    // must stay below the output range
+#define PID_KP            0.120f   // throttle per degree of tilt
+#define PID_KI            0.030f   // throttle per deg*s (trims slow drift)
+#define PID_KD            0.012f   // throttle per deg/s (acts on gyro)
+/* The integral term is a slow trim, not a motor. At 0.15 it saturated in
+ * half a second whenever the robot was held 2 deg off target, and the
+ * stored 15% duty turned into a lurch the instant it was released. */
+#define PID_I_LIMIT       0.05f    // must stay below the output range
 #define TURN_KP           0.0040f  // yaw damping, throttle per deg/s
 
 /* Integral gating - see pid.h. The chassis has no wheel feedback, so a
@@ -148,6 +178,14 @@ constexpr bool MOTOR_R_INVERT = false;
 #define TILT_CUTOFF_DEG   45.0f    // beyond this: disarm + coast
 #define ARM_TILT_DEG      10.0f    // only arm when near upright
 #define ARM_RATE_DPS      60.0f
+/* A robot lying on its side has gravity on the accelerometer X axis and
+ * the Y/Z pitch pair becomes degenerate (both near zero), which used to
+ * print a plausible-looking +70 deg of noise. The real gate is therefore
+ * "is the module's up-axis actually pointing up": on this chassis the IMU
+ * is mounted with a ~27 deg roll offset, so a fixed roll limit rejects a
+ * perfectly upright robot. Gravity on Z stays ~1 g within that offset and
+ * collapses to ~0 g when the robot is on its side. */
+#define ARM_MIN_AZ_G      0.5f
 
 /* ---------------------------------------------------------------------
  *  AUTO-ARM (balance as soon as the robot is powered up)
@@ -222,6 +260,26 @@ constexpr float IMU_YAW_SIGN = 1.0f;   // flip to -1.0f if it spins by itself
                                    // NOT WIRED / NOT USED by default - see
                                    // docs/WIRING.md before trusting the pack.
 #define TELEMETRY_HZ 25
+
+/* ---------------------------------------------------------------------
+ *  FLIGHT RECORDER
+ *
+ *  The real robot runs on the battery only (Buck A and USB must not be
+ *  powered together - docs/WIRING.md section 7), so a laptop cannot watch
+ *  a balancing attempt. The controller writes a CSV into LittleFS
+ *  instead; `l` on the console dumps it after the run, with USB
+ *  reconnected and the pack switched off.
+ * ------------------------------------------------------------------- */
+#define FLIGHTLOG_ENABLED   1
+#define FLIGHTLOG_HZ        100
+#define FLIGHTLOG_MAX_BYTES (1500 * 1024)   // ~5 min at 100 Hz, then rotate
+/* While ARMED the trace is only buffered in RAM: a flash write disables
+ * the cache for every core, and the IMU task on core 1 would miss its
+ * deadline. 48 kB is about nine seconds of running. Do not make this
+ * bigger: the static buffer is taken from DRAM, and at 128 kB LittleFS
+ * could no longer allocate its own cache and the boot marker crashed the
+ * board with a divide-by-zero inside lfs_alloc. */
+#define FLIGHTLOG_ARMED_BUFFER (48 * 1024)
 
 /* ---------------------------------------------------------------------
  *  DASHBOARD

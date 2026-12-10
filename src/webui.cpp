@@ -17,6 +17,7 @@
 #include "dashboard_html.h"
 #include "drive_html.h"
 #include "imu.h"
+#include "motor.h"
 #include "state.h"
 
 /* =====================================================================
@@ -49,6 +50,7 @@ String stateJson() {
            "{\"mode\":\"%s\",\"pitch\":%.2f,\"rate\":%.1f,\"sp\":%.2f,"
            "\"out\":%.3f,\"l\":%.3f,\"r\":%.3f,"
            "\"kp\":%.3f,\"ki\":%.3f,\"kd\":%.4f,"
+           "\"kick\":%.3f,\"slew\":%.0f,\"ftau\":%.2f,"
            "\"loops\":%lu,\"faults\":%lu,\"seq\":%lu,"
            "\"jitter\":%lu,\"hz\":%.1f,\"up\":%lu,\"rc\":%s,"
            "\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,"
@@ -57,7 +59,7 @@ String stateJson() {
            "\"blynk\":%s}",
            modeName(shared::mode()), m.pitch, m.pitchRate,
            control::setpoint(), d.pidOut, d.throttleL, d.throttleR,
-           kp, ki, kd,
+           kp, ki, kd, motor::kick(), motor::slew(), imu::filterTau(),
            (unsigned long)d.loops, (unsigned long)d.faults,
            (unsigned long)m.seq,
            (unsigned long)control::jitterUs(), control::loopHz(),

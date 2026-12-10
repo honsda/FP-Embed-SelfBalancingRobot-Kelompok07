@@ -191,24 +191,40 @@ static const char DASHBOARD_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
     <div class="k">TARGET LEAN</div>
     <div class="slider">
       <label>SP</label>
-      <input type="range" id="tsp" min="-6" max="6" step="0.1" value="0">
+      <input type="range" id="tsp" min="-8" max="8" step="0.05" value="0">
       <output id="tspv">0.0&deg;</output>
     </div>
     <div class="k" style="margin-top:14px">GAINS</div>
     <div class="slider">
       <label>Kp</label>
-      <input type="range" id="kp" min="0" max="1.5" step="0.01" value="0.30">
-      <output id="kpv">0.30</output>
+      <input type="range" id="kp" min="0" max="0.5" step="0.005" value="0.120">
+      <output id="kpv">0.120</output>
     </div>
     <div class="slider">
       <label>Ki</label>
-      <input type="range" id="ki" min="0" max="6" step="0.05" value="1.20">
-      <output id="kiv">1.20</output>
+      <input type="range" id="ki" min="0" max="0.2" step="0.005" value="0.030">
+      <output id="kiv">0.030</output>
     </div>
     <div class="slider">
       <label>Kd</label>
-      <input type="range" id="kd" min="0" max="0.04" step="0.0005" value="0.006">
-      <output id="kdv">0.0060</output>
+      <input type="range" id="kd" min="0" max="0.03" step="0.0005" value="0.012">
+      <output id="kdv">0.0120</output>
+    </div>
+    <div class="k" style="margin-top:14px">DRIVE MODEL</div>
+    <div class="slider">
+      <label>KICK</label>
+      <input type="range" id="kick" min="0" max="0.25" step="0.005" value="0.080">
+      <output id="kickv">0.080</output>
+    </div>
+    <div class="slider">
+      <label>SLEW</label>
+      <input type="range" id="slew" min="2" max="60" step="1" value="25">
+      <output id="slewv">25</output>
+    </div>
+    <div class="slider">
+      <label>FILTER</label>
+      <input type="range" id="ftau" min="0.1" max="6" step="0.1" value="3.0">
+      <output id="ftauv">3.0s</output>
     </div>
   </section>
 
@@ -315,10 +331,13 @@ function render(s){
   $("faults").textContent = s.faults;
   $("up").textContent     = s.up + "s";
 
-  sync("kp", "kpv", s.kp, 2);
-  sync("ki", "kiv", s.ki, 2);
+  sync("kp", "kpv", s.kp, 3);
+  sync("ki", "kiv", s.ki, 3);
   sync("kd", "kdv", s.kd, 4);
-  sync("tsp", "tspv", s.sp, 1);
+  sync("kick", "kickv", s.kick, 3);
+  sync("slew", "slewv", s.slew, 0);
+  sync("ftau", "ftauv", s.ftau, 1);
+  sync("tsp", "tspv", s.sp, 2);
 
   hist.push(s.pitch);
   if(hist.length > MAXH) hist.shift();
@@ -331,7 +350,8 @@ function sync(id, out, value, dec){
   if(document.activeElement === el) return;
   const v = Number(value);
   if(Math.abs(parseFloat(el.value) - v) > 1e-6) el.value = v;
-  $(out).textContent = v.toFixed(dec) + (id === "tsp" ? "\u00B0" : "");
+  const unit = id === "tsp" ? "\u00B0" : (id === "ftau" ? "s" : "");
+  $(out).textContent = v.toFixed(dec) + unit;
 }
 
 function draw(){
@@ -391,22 +411,25 @@ async function poll(){
 
 function bind(id, out, dec, prefix){
   const el = $(id);
+  const unit = prefix === "deg" ? "\u00B0" : (prefix === "fx" ? "s" : "");
   const show = () => {
-    const v = parseFloat(el.value);
-    $(out).textContent = v.toFixed(dec) + (prefix === "deg" ? "\u00B0" : "");
+    $(out).textContent = parseFloat(el.value).toFixed(dec) + unit;
   };
   el.addEventListener("input", show);
   el.addEventListener("change", () => {
-    const v = parseFloat(el.value);
-    send((prefix === "deg" ? "t" : prefix) + v);
+    send((prefix === "deg" ? "t" : prefix === "fx" ? "f" : prefix) +
+         parseFloat(el.value));
   });
   show();
 }
 
-bind("tsp", "tspv", 1, "deg");
-bind("kp",  "kpv",  2, "p");
-bind("ki",  "kiv",  2, "i");
+bind("tsp", "tspv", 2, "deg");
+bind("kp",  "kpv",  3, "p");
+bind("ki",  "kiv",  3, "i");
 bind("kd",  "kdv",  4, "k");
+bind("kick", "kickv", 3, "j");
+bind("slew", "slewv", 0, "w");
+bind("ftau", "ftauv", 1, "fx");
 
 document.addEventListener("visibilitychange", () => {
   paused = document.hidden;

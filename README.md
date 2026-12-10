@@ -156,6 +156,12 @@ berdirikan saja, dan ia *arm* sendiri. Batasannya:
 
 * jeda `AUTO_ARM_COOLDOWN_MS` 1 detik setelah *disarm*, supaya jatuh tidak
   langsung berubah menjadi *arm* ulang;
+* hanya *arm* bila `|roll| < ARM_MAX_ROLL_DEG` 20°. Robot yang jatuh
+  miring ke samping membuat pasangan Y/Z akselerometer degenerate
+  (`ay` dan `az` sama-sama mendekati nol) sehingga `pitch` menjadi angka
+  acak — dulu itu bisa terbaca "+70°" dan lolos pemeriksaan |pitch|;
+  sekarang *roll* ikut diperiksa sehingga robot yang tergeletak tidak
+  pernah *arm*;
 * perintah `d` (atau tombol DISARM) membatalkan auto-arm sampai daya
   dimatikan — robot tetap menurut dan tidak *arm* sendiri;
 * `FAILSAFE` juga membatalkan auto-arm;
@@ -749,6 +755,7 @@ curl "http://192.168.4.1/api/drive?l=2.5&y=0"
 | `p0.35` / `i1.2` / `k0.006` | ubah `Kp` / `Ki` / `Kd` langsung |
 | `m0.3` | uji motor *open loop* 30 % selama 3 detik; `m` menghentikan |
 | `v` | aktif/matikan stream Serial Plotter |
+| `r` | aktif/matikan baris `raw:` (`ax,ay,az` dalam g) untuk cek pemasangan IMU |
 | `x` | matikan Wi-Fi (robot tetap berjalan) |
 | `?` | bantuan |
 

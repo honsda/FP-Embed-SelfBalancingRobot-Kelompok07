@@ -29,7 +29,21 @@ inline void pwmWrite(uint8_t pin, uint8_t ch, uint32_t duty) {
 
 constexpr uint32_t kMaxDuty = (1u << PWM_BITS) - 1u;
 
+/* Live-tunable drive model (see motor.h). Defaults come from config.h so a
+ * fresh boot behaves exactly like the built-in tuning. */
+float s_kick = MOTOR_KICK;
+float s_slew = MOTOR_SLEW_PER_S;
+
 }  // namespace
+
+namespace motor {
+
+void  setKick(float duty) { s_kick = clampf(duty, 0.0f, 0.5f); }
+float kick() { return s_kick; }
+void  setSlew(float perSec) { s_slew = clampf(perSec, 1.0f, 200.0f); }
+float slew() { return s_slew; }
+
+}  // namespace motor
 
 void Motor::begin(uint8_t in1, uint8_t in2, bool invert) {
   _in1 = in1;
@@ -57,10 +71,10 @@ void Motor::writeDuty(float throttle) {
     return;
   }
 
-  /* Rescale so that anything above the deadband starts at MOTOR_KICK
-   * instead of crawling against gearbox stiction. */
-  float duty = MOTOR_KICK + (mag - MOTOR_DEADBAND) *
-                              (1.0f - MOTOR_KICK) / (1.0f - MOTOR_DEADBAND);
+  /* Rescale so that anything above the deadband starts at the runtime
+   * kick value instead of crawling against gearbox stiction. */
+  float duty = s_kick + (mag - MOTOR_DEADBAND) *
+                            (1.0f - s_kick) / (1.0f - MOTOR_DEADBAND);
   duty = clampf(duty, 0.0f, 1.0f);
   const uint32_t counts = (uint32_t)(duty * (float)kMaxDuty);
 
@@ -83,7 +97,7 @@ void Motor::set(float throttle) {
   _lastUs = now;
   if (dt <= 0.0f || dt > 0.1f) dt = 0.001f;
 
-  const float maxStep = MOTOR_SLEW_PER_S * dt;
+  const float maxStep = s_slew * dt;
   _out += clampf(throttle - _out, -maxStep, maxStep);
   writeDuty(_out);
 }
