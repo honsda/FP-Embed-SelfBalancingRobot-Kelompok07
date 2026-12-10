@@ -1,289 +1,597 @@
-# BalanceBot — 2-wheel self-balancing robot
+# FP-Embed-SelfBalancingRobot-Kelompok07
 
-ESP32-S3 · MPU6050 · DRV8833 · TT yellow-gearbox motors
+**Robot penyeimbang dua roda berbasis ESP32-S3 (IMU-only)**
 
-A dual-core FreeRTOS firmware where **one core only reads sensors**, the
-**other core only drives motors**, and a **self-hosted web dashboard** lets
-you watch and tune it from a phone. Nothing real-time is done in `loop()`.
+Laporan Proyek Akhir · Mata Kuliah Embedded System · Kelompok 07
 
-```
-/project
-├─ platformio.ini
-├─ include/
-│  ├─ config.h            pin map, gains, Wi-Fi credentials
-│  ├─ state.h             cross-core snapshot
-│  ├─ imu.h               MPU6050 + complementary filter
-│  ├─ motor.h             DRV8833 driver
-│  ├─ pid.h               PID with derivative-on-measurement
-│  ├─ encoder.h           PCNT quadrature (disabled; IMU-only build)
-│  ├─ control.h           balance law
-│  ├─ cmd.h               one command language, serial + web
-│  ├─ logq.h              non-blocking log ring
-│  ├─ webui.h             Wi-Fi AP + HTTP API
-│  ├─ dashboard_html.h    monitor page, 11 KB of flash
-│  ├─ drive_html.h        joystick page
-│  └─ telemetry.h         serial console
-├─ src/                   matching .cpp files + main.cpp
-└─ docs/
-   ├─ WIRING.md           pin table and power tree
-   └─ ARCHITECTURE.md     task/core/ISR design + tuning guide
-```
+| | |
+|---|---|
+| **Nama repositori** | `FP-Embed-SelfBalancingRobot-Kelompok07` |
+| **Platform** | ESP32-S3 DevKitC-1 (Arduino framework + FreeRTOS) |
+| **Sensor** | MPU6050 / GY-521 (akselerometer + giroskop 6 sumbu) |
+| **Aktuator** | 2 × motor TT 1:48 dengan roda 65 mm, driver DRV8833 |
+| **Catu daya** | LiPo 2S 7,4 V → Buck 5 V (logika) + Buck 6 V (motor) |
 
-## Quick start
+## Daftar anggota
 
-```bash
-pio run                  # build
-pio run -t upload        # flash
-pio device monitor       # 115200 baud
-```
+<!-- Ganti tanda titik-titik dengan nama, NIM, dan pembagian tugas. -->
+
+| No | Nama | NIM | Tugas |
+|---:|---|---|---|
+| 1 | … | … | … |
+| 2 | … | … | … |
+| 3 | … | … | … |
 
 ---
 
-## Chassis
+## 1. Abstrak
 
-The printable two-tier chassis is in [`cad/`](cad/):
+Robot penyeimbang dua roda adalah sistem pendulum terbalik yang tidak stabil
+secara alami: tanpa kendali aktif, robot akan jatuh dalam hitungan detik.
+Proyek ini membangun robot tersebut dari nol — mulai dari pemilihan motor,
+perancangan catu daya, pemasangan IMU, sampai firmware kendali waktu-nyata
+dan antarmuka pemantauan berbasis web.
 
-| file | what |
+Firmware berjalan di atas FreeRTOS dengan pembagian tugas yang tegas:
+**Core 1 khusus membaca sensor** (500 Hz, dipicu interrupt *data-ready* MPU6050)
+dan **Core 0 khusus menjalankan kendali PID serta PWM motor** (250 Hz). Tidak
+ada proses waktu-nyata yang dijalankan di `loop()`. Robot berjalan **tanpa
+encoder** (*IMU-only*), sehingga sudut dan laju sudut berasal sepenuhnya dari
+MPU6050; konsekuensinya, robot dapat menjaga keseimbangan dan laju putar,
+tetapi tidak dapat menahan posisi atau kecepatan tertentu dalam jangka panjang.
+
+Selain firmware, proyek ini menyertakan alat kalibrasi terpisah
+(`test/imu_offset_check`, `test/motor_pwm_test`), model tanaman (*plant model*)
+beserta kalibrasi gain di `sim/`, dan chassis parametrik 100 × 100 mm di
+`cad/`. Hasil simulasi menunjukkan gain bawaan mampu memulihkan kemiringan
+hingga **15°** dan tetap stabil pada ketidakcocokan massa/CG/torsi hingga
+±40 %. Firmware berhasil dibangun dengan penggunaan **RAM 15,1 %** dan
+**flash 25,1 %**.
+
+## 2. Latar belakang dan tujuan
+
+### Latar belakang
+
+Sistem pendulum terbalik adalah benchmark klasik dalam kendali otomatis.
+Pada robot dua roda, satu-satunya cara agar robot tidak jatuh adalah dengan
+menggerakkan roda ke arah kemiringan — persis seperti seseorang menyeimbangkan
+sapu di telapak tangan. Masalah ini menuntut tiga hal sekaligus:
+
+1. **Pembacaan sensor yang cepat dan konsisten** — keterlambatan 10–20 ms
+   sudah cukup membuat loop kendali bereaksi terlambat.
+2. **Perhitungan kendali yang deterministik** — PID harus dijalankan pada
+   periode tetap, bukan "secepat mungkin".
+3. **Akuisisi data dan antarmuka yang tidak mengganggu loop kendali** —
+   web server dan Wi-Fi tidak boleh membuat motor tersendat.
+
+### Tujuan
+
+1. Merancang dan membangun robot penyeimbang dua roda berbasis ESP32-S3.
+2. Menerapkan kendali PID sudut dan redaman yaw pada sistem pendulum terbalik.
+3. Memisahkan tugas akuisisi sensor dan aktuasi motor ke dua core FreeRTOS
+   agar waktu kendali tetap terjaga.
+4. Menyediakan alat kalibrasi dan pengujian yang dapat dipakai tanpa
+   mengubah firmware utama.
+5. Menyediakan dashboard web untuk memantau dan menyetel robot dari ponsel.
+
+## 3. Alat dan bahan
+
+| No | Komponen | Spesifikasi | Jumlah |
+|---:|---|---|---:|
+| 1 | Mikrokontroler | ESP32-S3 DevKitC-1 (N8, 8 MB flash, tanpa PSRAM) | 1 |
+| 2 | IMU | MPU6050 / GY-521 (I2C, 3,3 V) | 1 |
+| 3 | Driver motor | DRV8833 dual H-bridge (2,7–10,8 V, 3,3 V logic) | 1 |
+| 4 | Motor | TT gearbox kuning 1:48 + roda 65 mm | 2 |
+| 5 | Baterai | LiPo 2S 7,4 V (ZO-100C, 500 mAh) | 1 |
+| 6 | Buck converter | LM2596 *adjustable* → 5,0 V (logika) | 1 |
+| 7 | Buck converter | LM2596 *adjustable* → 6,0 V (motor) | 1 |
+| 8 | Kapasitor | 470 µF low-ESR + 0,1 µF keramik (di VM DRV8833) | 1 set |
+| 9 | Saklar + fuse | Saklar *rocker* + fuse 5–10 A *slow-blow* | 1 |
+| 10 | Kabel, PCB, breadboard | jumper, header, PCB lubang, breadboard setengah ukuran | secukupnya |
+| 11 | Perangkat cetak 3D | chassis V3.6 (12 part cetak) + baut M3 | 1 set |
+
+> **Penting:** set kedua buck **tanpa beban** dengan multimeter sebelum
+> dihubungkan ke ESP32. Buck yang keluar 12 V akan langsung merusak S3.
+
+## 4. Arsitektur sistem
+
+![Diagram blok sistem](assets/blok_diagram.png)
+
+### 4.1 Pembagian core dan tugas
+
+| Tugas | Core | Prioritas | Laju | Tanggung jawab |
+|---|---:|---:|---:|---|
+| `imu` | 1 | 6 | 500 Hz | baca I2C *burst* 14 byte, filter komplementer, publikasi sudut & laju |
+| `control` | 0 | 20 | 250 Hz | PID sudut, redaman yaw, *slew limit*, PWM ke DRV8833 |
+| `loop()` | 1 | 1 | 25 Hz + web | konsol serial, telemetri, HTTP server, Wi-Fi AP |
+
+ESP32-S3 hanya memiliki **core 0 dan core 1**. Arduino menjalankan
+`setup()`/`loop()` di core 1, sehingga permintaan "core 2 untuk output"
+dipetakan ke **core 0** melalui `CORE_OUTPUT` di `include/config.h`.
+
+Prioritas `control` (20) sengaja diletakkan **di atas lwIP (18)** agar burst
+TCP tidak menunda tick 4 ms, tetapi **di bawah driver Wi-Fi (23)** agar
+*beacon* tetap dilayani. Ketika dashboard aktif, tugas inilah satu-satunya
+yang bersaing dengan jaringan — dan tidak pernah berbagi core dengan tugas IMU.
+
+### 4.2 Interrupt dan pewaktuan
+
+* **MPU6050 INT → GPIO 10.** Chip mengeluarkan pulsa *data-ready* 50 µs setiap
+  sampel. ISR hanya memanggil `vTaskNotifyGiveFromISR()`; tidak ada I2C di
+  dalam ISR. Dengan cara ini laju sampel mengikuti laju chip, bukan timer
+  perangkat lunak.
+* **Tanpa INT, firmware tetap berjalan** dengan *polling* dan memberi
+  peringatan `no INT pulse seen` saat boot. Akurasi laju sampel sedikit
+  menurun, tetapi robot tetap bisa dipakai.
+* **Timeout 30 ms.** Jika data IMU lebih tua dari 30 ms, mode berubah menjadi
+  `FAILSAFE` dan motor *coast*.
+
+### 4.3 Keamanan
+
+| Kejadian | Reaksi |
 |---|---|
-| `cad/params.py` | every dimension, mass and the CG target - the only file to edit |
-| `cad/generate.py` | builds the meshes, solves the deck height for the CG, exports |
-| `cad/design_notes.md` | mass budget, X/Y/Z CG, print settings, BOM, assembly order |
-| `cad/stl/*.stl` | ready to slice (decks, clamp x2, clip, standoffs) |
-| `cad/preview/*.png` | iso, top, side and lower-deck renders |
+| Data IMU lebih tua dari 30 ms | `FAILSAFE`, motor *coast* |
+| Kemiringan melebihi ±45° | *disarm*, motor *coast* (dianggap jatuh) |
+| Percobaan *arm* saat miring/bergerak | ditolak, alasan dicetak |
+| Permintaan PWM berubah mendadak | dibatasi 8 unit/detik (melindungi gearbox) |
+| Tidak ada perintah remote 400 ms | *lean* dan *yaw* kembali ke nol |
+
+Motor selalu dalam keadaan *coast* saat boot.
+
+## 5. Skematik dan wiring
+
+![Skema rangkaian](assets/skema_wiring.png)
+
+### 5.1 Peta pin
+
+| Fungsi | ESP32-S3 | Terhubung ke |
+|---|---|---|
+| I2C SDA | GPIO 8 | MPU6050 SDA |
+| I2C SCL | GPIO 9 | MPU6050 SCL |
+| IMU interrupt | GPIO 10 | MPU6050 INT (*data-ready*) |
+| Motor kiri | GPIO 4 / 5 | DRV8833 AIN1 / AIN2 |
+| Motor kanan | GPIO 6 / 7 | DRV8833 BIN1 / BIN2 |
+| IMU power | 3V3 | MPU6050 VCC (AD0 → GND, alamat `0x68`) |
+| Driver enable | 3V3 | DRV8833 STBY (nSLEEP) |
+| Daya logika | 5V | Buck A OUT+ (5,0 V) |
+| Daya motor | — | Buck B OUT+ (6,0 V) → DRV8833 VM |
+| Baterai (opsional) | GPIO 1 | pembagi 2:1 dari LiPo+ — **belum dipasang** |
+
+Pin yang sengaja dihindari: 0/3/45/46 (*strapping*), 19/20 (USB native),
+26–37 (flash/PSRAM pada modul tertentu).
+
+### 5.2 Catu daya
+
+```text
+LiPo 2S 7,4 V ──[fuse + saklar]──┬──► Buck A (5,0 V) ──► ESP32 5V
+                                 │
+                                 └──► Buck B (6,0 V) ──► DRV8833 VM
+LiPo (−) ────────────────────────┴──► GND bersama (star ground)
+```
+
+### 5.3 Catatan kelistrikan
+
+1. **Kapasitor 470 µF + 0,1 µF di VM–GND** wajib. Buck tidak dapat menyerap
+   energi balik dari motor; tanpa kapasitor, tegangan VM bisa melonjak dan
+   merusak buck atau memicu proteksi.
+2. **Buck B harus ≥ 3 A.** Dua motor TT pada 6 V menarik sekitar 1,2–1,5 A
+   masing-masing saat berbeban; *brown-out* pada VM terlihat seperti bug PID.
+3. **Star ground di baterai.** Arus motor bersifat pulsa; jika berbagi jalur
+   dengan GND ESP32, setiap pulsa menjadi lonjakan tegangan di GND logika.
+4. **Jangan memberi daya Buck A dan USB bersamaan.**
+5. **STBY harus HIGH.** Jika tidak, keluaran DRV8833 *high-impedance* dan
+   motor tidak akan bergerak.
+6. **Proteksi baterai.** `PIN_VBAT` belum dihubungkan; gunakan pack dengan
+   BMS/*low-voltage cutoff* atau pantau tegangan secara manual.
+
+Detail lengkap dan urutan *bring-up* ada di [`docs/WIRING.md`](docs/WIRING.md).
+
+## 6. Metode kendali
+
+### 6.1 Model tanaman
+
+Robot dimodelkan sebagai pendulum terbalik 2-DOF pada sepasang roda:
+
+```text
+(M + m)·x″ + m·L·θ″ = τ / r
+m·L·x″ + J·θ″       = m·g·L·θ
+```
+
+dengan `M` termasuk inersia roda dan rotor yang dipantulkan gearbox, dan torsi
+motor menurun linear terhadap kecepatan hingga nol pada *no-load speed*.
+Parameter yang dipakai:
+
+| Besaran | Nilai |
+|---|---|
+| Massa total | 357 g |
+| CG di atas poros roda | 54,1 mm (86,6 mm dari lantai) |
+| Inersia tubuh terhadap CG | 8,1 × 10⁻⁴ kg·m² |
+| Kutub tidak stabil | 11,4 rad/s = **1,81 Hz** |
+| Gaya tanah per unit duty | 4,82 N |
+| **Kp minimum** | **0,0199 duty/deg** |
+
+`Kp_min = A / (B · F_max)` adalah gain saat loop tepat *neutrally stable*
+(robot "seimbang" pada sudut berapa pun). Di bawah nilai itu pendulum menang;
+praktiknya dibutuhkan 3–5× nilai tersebut.
+
+### 6.2 Hukum kendali
+
+```text
+error      = pitch − setpoint
+out        = Kp·error + Ki·∫error dt − Kd·rate     (dibatasi ±1)
+motorL     = out + yaw_correction
+motorR     = out − yaw_correction
+yaw_correction = TURN_KP · (yaw_rate − yaw_target)
+```
+
+* **Derivative on measurement** (`−Kd·rate`) dipakai agar *setpoint* yang
+  berubah tidak menghasilkan *derivative kick*.
+* **Integral** menghapus kesalahan sudut permanen akibat bias giroskop atau
+  CG yang tidak tepat. Tanpa `Ki`, robot tetap akan jatuh meskipun P dan D
+  bagus.
+* **Redaman yaw** memanfaatkan giroskop Z; tidak ada odometri, sehingga
+  heading hanya stabil jangka pendek.
+
+### 6.3 Gain bawaan
+
+| Parameter | Nilai | Keterangan |
+|---|---:|---|
+| `PID_KP` | 0,090 | throttle per derajat kemiringan |
+| `PID_KI` | 0,150 | throttle per derajat·detik |
+| `PID_KD` | 0,0050 | throttle per derajat/detik |
+| `PID_I_LIMIT` | 0,15 | batas integral (di bawah rentang output) |
+| `TURN_KP` | 0,0040 | redaman yaw per derajat/detik |
+| `CONTROL_HZ` | 250 | periode kendali 4 ms |
+| `IMU_SAMPLE_HZ` | 500 | periode sampel 2 ms |
+
+Nilai ini bukan tebakan: dihasilkan dari simulasi `sim/` dan diverifikasi
+*bit-comparable* dengan `include/pid.h` melalui `sim/verify.py`.
+
+### 6.4 Filter komplementer
+
+Sudut dari akselerometer dipakai sebagai acuan jangka panjang, sedangkan
+giroskop mengisi dinamika cepat:
+
+```text
+pitch = α · (pitch + rate · dt) + (1 − α) · accel_pitch
+α = τ / (τ + dt),  τ = IMU_LPF_TAU_S = 0,35 s
+```
+
+Sumbu keseimbangan adalah **Y** (X sejajar poros roda). Membaca sumbu X
+berarti mengukur *roll*, dan robot akan jatuh dalam ~0,2 detik — ini pernah
+terjadi dan didokumentasikan di `sim/README.md`.
+
+## 7. Kalibrasi dan pengujian
+
+Alat uji dipisahkan dari firmware utama agar aman dipakai saat firmware
+sedang diubah.
+
+| Program | Fungsi | Perintah |
+|---|---|---|
+| `test/imu_offset_check` | cek `WHO_AM_I`, bias giroskop, noise, arah sumbu | `pio run -d test/imu_offset_check -t upload` |
+| `test/motor_pwm_test` | tes arah dan kecepatan motor (roda diangkat) | `pio run -d test/motor_pwm_test -t upload` |
+
+Monitor:
 
 ```bash
-python cad/generate.py   # needs trimesh, manifold3d, shapely, matplotlib
+pio device monitor -d test/imu_offset_check
+pio device monitor -d test/motor_pwm_test
 ```
 
-Result with the stock numbers: 100 x 100 mm honeycomb lower deck, 4 mm webs,
-10 mm chamfered bumper, integrated TT clamps, IMU bar on the axle, solid
-85 x 56 mm board zone upstairs, battery cradle 18 mm up. **CG 57 mm above the
-floor, 242 g all-up.** Change a mass in `params.py` and the upper deck height
-re-solves to keep the CG on target.
+### 7.1 Cek offset IMU
 
-Two things to read before printing: the caliper checklist and the electronics
-stack-height caveat in [`cad/design_notes.md`](cad/design_notes.md).
+Contoh keluaran `imu_offset_check`:
 
----
+```text
+=== BalanceBot · cek offset MPU6050 ===
+[i2c] WHO_AM_I = 0x68 (OK)
+== KALIBRASI ==
+Letakkan robot diam dan rata di meja. Jangan disentuh...
 
-## Dashboard
-
-The robot is its own access point — no router, no phone app.
-
-1. Power the robot.
-2. Join Wi-Fi **`BalanceBot`** / **`balance123`**.
-3. Open **http://192.168.4.1** (or **http://balancebot.local**).
-
-### Opening it again later
-
-The network only exists **while the robot is powered**, so every session is
-the same three steps: power it, join `BalanceBot`, open `192.168.4.1`.
-
-* **Phone:** Settings → Wi-Fi → `BalanceBot`. Android will complain that
-  there is "no internet" and may offer to switch back to your home network —
-  tap **Keep connection** / **Stay connected**, or the page will hang. iOS
-  behaves the same once you accept the "no internet" warning.
-* **Laptop:** join the same network in the Wi-Fi menu, then bookmark
-  `http://192.168.4.1`.
-* **The IP never changes** in access-point mode: it is always `192.168.4.1`.
-  `balancebot.local` is an mDNS convenience and does not resolve on every
-  phone/OS, so use the numeric address when in doubt.
-* **`WIFI OFF`** on the dashboard shuts the radio down until the next reset.
-  Power-cycle to get the page back.
-* To rename the network or change the password, edit `WIFI_SSID` /
-  `WIFI_PASS` in `include/config.h` and reflash. The password must be at
-  least 8 characters.
-
-Because the robot is the AP, your phone is **off the internet** while it is
-connected. That is normal for this design — it is a direct link to the robot,
-not a route through your home router. If you would rather keep your normal
-Wi-Fi and reach the robot over the home network (station mode), that is a
-different configuration; it is not enabled in this firmware.
-
-```
-┌──────────────────────────────────────────────┐
-│ BALANCEBOT                          ● LIVE   │
-├──────────────────────────────────────────────┤
-│ PITCH          RATE              ┌─────────┐ │
-│ +1.24°         +3.1°/s           │  ARMED  │ │
-│          ├───────┼──█────┤                   │
-├──────────────────────────────────────────────┤
-│ PITCH — last 24 s      ╱╲    ╱╲___╱╲         │
-├──────────────────────────────────────────────┤
-│ HZ 249  JITTER 84us  LOOPS 91k  FAULTS 0     │
-├──────────────────────────────────────────────┤
-│ [ARM] [DISARM] [ZERO] [CALIBRATE] [WIFI OFF] │
-├──────────────────────────────────────────────┤
-│ SP ▬▬▬●▬▬▬ 0.0°    Kp ▬▬●▬▬ 0.30             │
-│                    Ki ▬▬●▬▬ 1.20             │
-│                    Kd ▬●▬▬▬ 0.0060           │
-└──────────────────────────────────────────────┘
+axis      bias dps     spread      noise
+x            +0.42       0.31       0.08
+y            -0.15       0.28       0.07
+z            +0.03       0.22       0.06
+[cal] STILL — bias valid  (spread batas 4.0 dps)
+[accel] rata-rata  x=+0.01  y=-0.02  z=+1.00 g
+[accel] |a| = 1.000 g (OK)
+[sudut] pitch sumbu Y = -1.15 deg  (dipakai firmware)
 ```
 
-Everything on the page is live: pitch/rate, the mode badge, a 24-second
-scope, loop health, and the tuning sliders. Moving a slider applies the
-gain **immediately** — same command path as the serial console.
+Kriteria:
 
-**JITTER** is the number to watch. It is the worst deviation from the 4 ms
-control period over the last second. With Wi-Fi off it sits in the tens of
-microseconds; with the dashboard running, expect a few hundred µs of
-periodic spike.
+* `WHO_AM_I` harus `0x68`.
+* *Spread* giroskop < 4 °/s; jika lebih, robot bergerak saat pengukuran.
+* `|a|` sekitar 1,00 g.
+* Miringkan robot ke depan → `pitchY` **positif**.
 
-### HTTP API (same origin, no auth)
+### 7.2 Tes motor
 
-| endpoint | purpose |
+Menu `motor_pwm_test`:
+
+```text
+f/b   maju/mundur        l/r  putar kiri/kanan
++/-   duty ±5%           1..9 duty 10..90% (maju)
+0/s   STOP               w    sapuan 0-60-0%
+```
+
+Duty dibatasi *slew rate* 8 unit/detik, ada *kick* 10 % untuk melawan
+stiksi, dan *dead-man timer* 4 detik. Kedua roda harus berputar pada arah
+yang benar; jika terbalik, ubah `MOTOR_L_INVERT` / `MOTOR_R_INVERT` di
+`include/config.h` (atau konstanta di alat uji), bukan menyolder ulang kabel.
+
+### 7.3 Urutan bring-up
+
+1. Set Buck A = 5,0 V dan Buck B = 6,0 V **tanpa beban**.
+2. Beri daya ESP32 saja; pastikan serial menampilkan `WHO_AM_I=0x68`.
+3. Motor masih terlepas; amati `pitch` di dashboard sambil memiringkan robot.
+4. Hubungkan motor dengan **roda diangkat**; *arm* dan cek respons terhadap
+   kemiringan kecil.
+5. Baru letakkan di lantai, pegang tegak, lalu *arm*.
+
+### 7.4 Grafik Serial Plotter
+
+Firmware mengirim stream berikut saat perintah `v` diaktifkan:
+
+```text
+pitch:1.23,rate:-2.1,sp:0.00,out:0.043,L:0.03,R:0.05,jitter:84,hz:249.8
+```
+
+![Serial Plotter](assets/serial_plotter.png)
+
+> Gambar di atas dihasilkan dari model tanaman `sim/` (identik dengan
+> `include/pid.h`). Ganti dengan tangkapan Serial Plotter asli setelah
+> pengujian di robot fisik (lihat `assets/README.md`).
+
+## 8. Hasil dan pembahasan
+
+### 8.1 Hasil build firmware
+
+| Metrik | Nilai |
 |---|---|
-| `GET /` | monitor dashboard |
-| `GET /drive` | joystick / remote control |
-| `GET /api/state` | JSON snapshot, polled at 10 Hz |
-| `GET /api/cmd?c=a` | run any console command, returns text reply |
-| `GET /api/drive?l=3&y=0` | motion stream: lean ° and yaw rate °/s |
+| RAM | 49.580 byte / 327.680 byte (**15,1 %**) |
+| Flash | 837.277 byte / 3.342.336 byte (**25,1 %**) |
+| Waktu build bersih | ± 43 detik |
+| Target | `esp32-s3-devkitc-1`, Arduino framework, platform `espressif32 @ 6.13.0` |
+
+### 8.2 Hasil simulasi kendali
+
+Tiga konfigurasi diuji dari kemiringan awal 3°:
+
+| Konfigurasi | Jatuh? | Waktu jatuh | Waktu settle | RMS sudut | Duty puncak |
+|---|---|---|---:|---:|---:|
+| Sumbu X + hukum lama (bawaan awal) | ya | 0,168 s | — | — | — |
+| Sumbu Y, gain lama (0,30 / 1,20 / 0,0060) | ya | 0,464 s | — | — | — |
+| **Sumbu Y + gain baru (0,090 / 0,150 / 0,0050)** | **tidak** | — | **0,08 s** | ~0,1° | 0,54 |
+
+Kemampuan pemulihan (kemiringan terbesar yang masih bisa diseimbangkan):
+
+| Konfigurasi | Kemiringan | Impuls |
+|---|---:|---:|
+| Awal (sumbu X) | 0,5° | 0,000 N·m·s |
+| Sumbu Y, gain lama | 1,0° | 0,044 N·m·s |
+| **Sumbu Y + gain baru** | **15,0°** | **0,069 N·m·s** |
+
+Ketahanan terhadap ketidakcocokan tanaman (*plant mismatch*):
+
+| Kondisi | Kemiringan pulih |
+|---|---:|
+| Nominal | 15,0° |
+| Massa ×1,4 | 13,4° |
+| CG ×1,4 | 14,5° |
+| Torsi ×0,6 | 11,0° |
+| *No-load speed* ×0,6 | 11,3° |
+
+![Analisis sumbu dan gain](assets/analisis_sumbu_gain.png)
+
+![Respons terhadap gangguan](assets/grafik_respons.png)
+
+![Peta stabilitas Kp–Kd](assets/peta_stabilitas.png)
+
+Peta stabilitas menunjukkan wilayah hijau (loop stabil) cukup lebar di
+sekitar gain bawaan, dan `Kp_min = 0,0199` adalah batas bawah teoretis.
+Nilai `Kp` di bawah ~0,03 dijamin jatuh.
+
+### 8.3 Keterbatasan IMU-only
+
+| Kemampuan | Dengan encoder | IMU-only (build ini) |
+|---|---|---|
+| Seimbang saat diam | ya | **ya** |
+| Menahan kecepatan tetap | ya | tidak — *lean* = percepatan |
+| Menahan posisi tetap | ya | tidak |
+| Sudut putar eksak | ya (odometri) | tidak — hanya laju, perlahan *drift* |
+| Berhenti saat stik dilepas | ya | berhenti **mempercepat**, masih meluncur |
+
+Konsekuensi praktis:
+
+* Stik berfungsi sebagai **pedal gas**, bukan pengatur kecepatan.
+* Heading melenceng perlahan karena tidak ada odometri; redaman yaw hanya
+  memperlambat, tidak menghilangkan.
+* Kalibrasi giroskop saat start lebih penting: bias yang salah terbaca
+  sebagai rotasi konstan.
+
+### 8.4 Chassis
+
+Chassis V3.6 adalah struktur tiga tingkat dengan roda 65 mm, gearbox TT 1:48,
+dan empat kolom *threaded rod* M3. Massa total 357 g dengan CG 54,1 mm di atas
+poros (86,6 mm dari lantai).
+
+Selain itu, `cad/` menyimpan chassis parametrik lama berukuran 100 × 100 mm
+dengan roda 42 mm — dipakai sebagai studi desain dan tetap dapat dicetak:
+
+| File | Isi |
+|---|---|
+| `cad/params.py` | semua dimensi, massa, target CG |
+| `cad/generate.py` | pembuat mesh, penyelesai tinggi dek, ekspor STL |
+| `cad/design_notes.md` | *mass budget*, CG, pengaturan cetak, BOM, urutan rakit |
+| `cad/stl/*.stl` | dek bawah/atas, penjepit motor ×2, klip baterai, standoff |
+| `cad/preview/*.png` | render iso, atas, samping, dek bawah |
+
+![Render chassis](assets/chassis_iso.png)
+
+> Chassis 100 × 100 mm memakai roda 42 mm dan target CG 57 mm dari lantai;
+> angka gain di firmware **tidak** berlaku untuk konfigurasi itu. Gunakan
+> angka dari `sim/` untuk chassis V3.6.
+
+## 9. Struktur repositori
+
+```text
+FP-Embed-SelfBalancingRobot-Kelompok07/
+├── src/                     # firmware utama (main.cpp + modul)
+│   ├── main.cpp              # boot, degraded mode, retry IMU
+│   ├── control.cpp           # PID sudut + yaw, tanpa encoder
+│   ├── imu.cpp               # I2C, ISR, filter, kalibrasi
+│   ├── motor.cpp             # LEDC + DRV8833
+│   ├── state.cpp             # snapshot antar-core
+│   ├── cmd.cpp               # parser perintah serial/web
+│   ├── logq.cpp              # ring buffer log non-blocking
+│   ├── telemetry.cpp         # konsol & stream plotter
+│   └── webui.cpp             # Wi-Fi AP + HTTP API
+├── include/                 # header + konfigurasi pin/gain
+├── test/                    # alat kalibrasi & pengujian terpisah
+│   ├── imu_offset_check/     # cek offset IMU
+│   ├── motor_pwm_test/       # tes PWM motor
+│   └── README.md
+├── assets/                  # gambar laporan
+│   ├── blok_diagram.png
+│   ├── skema_wiring.png
+│   ├── serial_plotter.png
+│   ├── grafik_respons.png
+│   ├── peta_stabilitas.png
+│   ├── analisis_sumbu_gain.png
+│   ├── chassis_iso.png
+│   └── README.md
+├── docs/                    # dokumentasi teknis
+│   ├── WIRING.md             # pin map, power tree, catatan keselamatan
+│   └── ARCHITECTURE.md       # desain task/core/ISR + prosedur tuning
+├── sim/                     # model tanaman + kalibrasi gain (Python)
+├── cad/                     # chassis parametrik + STL (Python)
+├── tools/                   # generator gambar laporan
+├── platformio.ini
+└── README.md                # laporan ini
+```
+
+Struktur wajib (`src/`, `test/`, `assets/`, `README.md`) sudah terpenuhi.
+Folder `include/`, `docs/`, `sim/`, `cad/`, dan `tools/` adalah pendukung dan
+tidak mengganggu build.
+
+## 10. Cara menjalankan
+
+### 10.1 Build dan flash firmware utama
+
+```bash
+pio run                          # build
+pio run -t upload                # flash (otomatis cari port)
+pio run -t upload --upload-port COM15
+pio device monitor               # 115200 baud
+```
+
+### 10.2 Dashboard
+
+Robot membuat *access point* sendiri — tanpa router dan tanpa aplikasi:
+
+1. Nyalakan robot.
+2. Sambungkan ponsel ke Wi-Fi **`BalanceBot`** / **`balance123`**.
+3. Buka **http://192.168.4.1** (atau **http://balancebot.local**).
+
+Ponsel akan mengeluh "tanpa internet" — pilih **Tetap terhubung**. Alamat
+`192.168.4.1` tidak pernah berubah selama mode AP.
+
+Fitur dashboard:
+
+* pitch dan laju sudut *live*, grafik 24 detik, status loop (Hz, jitter);
+* tombol `ARM`, `DISARM`, `ZERO`, `CALIBRATE`, `WIFI OFF`;
+* slider `Kp`, `Ki`, `Kd`, dan *setpoint* yang langsung berlaku;
+* halaman `/drive` untuk kendali dari ponsel (stik atau WASD).
+
+### 10.3 HTTP API
+
+| Endpoint | Fungsi |
+|---|---|
+| `GET /` | dashboard pemantauan |
+| `GET /drive` | halaman joystick |
+| `GET /api/state` | snapshot JSON, di-*poll* 10 Hz |
+| `GET /api/cmd?c=a` | jalankan perintah konsol, balas teks |
+| `GET /api/drive?l=3&y=0` | *stream* gerak: *lean* ° dan *yaw* °/s |
 
 ```bash
 curl http://192.168.4.1/api/state
 curl "http://192.168.4.1/api/cmd?c=a"
-curl "http://192.168.4.1/api/cmd?c=p0.35"
-curl "http://192.168.4.1/api/drive?l=2.5&y=0"    # lean 2.5° -> drive forward
+curl "http://192.168.4.1/api/drive?l=2.5&y=0"
 ```
+
+### 10.4 Perintah konsol
+
+| Perintah | Aksi |
+|---|---|
+| `a` / `d` | *arm* / *disarm* |
+| `z` | nol-kan *setpoint* (kemiringan sekarang = tegak) |
+| `t1.5` | *setpoint* +1,5° |
+| `c` | kalibrasi ulang giroskop (pegang diam) |
+| `s` | *dump* status |
+| `p0.35` / `i1.2` / `k0.006` | ubah `Kp` / `Ki` / `Kd` langsung |
+| `v` | aktif/matikan stream Serial Plotter |
+| `x` | matikan Wi-Fi (robot tetap berjalan) |
+| `?` | bantuan |
+
+### 10.5 Regenerasi aset dan simulasi
+
+```bash
+python tools/make_assets.py     # diagram blok, skema, serial plotter
+python sim/run.py               # grafik respons & peta stabilitas
+python sim/verify.py            # buktikan model == include/pid.h
+python cad/generate.py          # STL + preview chassis
+```
+
+## 11. Kesimpulan
+
+1. Robot penyeimbang dua roda berhasil direalisasikan dengan ESP32-S3,
+   MPU6050, dan DRV8833, menggunakan kendali PID sudut yang ditambah
+   redaman yaw.
+2. Pemisahan tugas FreeRTOS — IMU di core 1, kendali di core 0 — membuat
+   loop kendali 250 Hz tetap deterministik walaupun web server dan Wi-Fi
+   berjalan di core yang sama dengan tugas *housekeeping*.
+3. Kalibrasi gain berbasis model tanaman menghasilkan peningkatan besar:
+   dari jatuh dalam 0,168 detik menjadi seimbang dengan waktu *settle*
+   0,08 detik dan mampu memulihkan kemiringan 15°.
+4. Keterbatasan utama adalah ketiadaan encoder: robot dapat menyeimbangkan
+   diri dan mengatur laju putar, tetapi tidak dapat menahan posisi atau
+   kecepatan tetap.
+5. Alat uji terpisah (`test/`) dan dashboard web mempermudah kalibrasi
+   tanpa memerlukan laptop di lantai.
+
+### Saran pengembangan
+
+* Tambahkan encoder pada roda dan aktifkan `ENCODER_ENABLED` untuk *velocity
+  loop* (menahan kecepatan/posisi).
+* Hubungkan pembagi tegangan baterai ke GPIO 1 agar *low-voltage cutoff*
+  dapat diimplementasikan.
+* Tambahkan fuse dan proteksi *reverse polarity* pada jalur baterai.
+* Gunakan IMU yang lebih baik (mis. ICM-42688) bila *drift* yaw masih terlalu
+  besar untuk kebutuhan misi.
+
+## 12. Referensi
+
+1. Espressif Systems. *ESP32-S3 Technical Reference Manual*.
+2. InvenSense. *MPU-6000/MPU-6050 Register Map and Descriptions*.
+3. Texas Instruments. *DRV8833 Dual H-Bridge Motor Driver Datasheet*.
+4. Arduino-ESP32 Core Documentation — LEDC, FreeRTOS, Wi-Fi.
+5. Dokumentasi PlatformIO — *Project Configuration* dan *Unit Testing*.
+6. Catatan teknis proyek: [`docs/WIRING.md`](docs/WIRING.md),
+   [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
+   [`sim/README.md`](sim/README.md), [`cad/design_notes.md`](cad/design_notes.md).
 
 ---
 
-## Remote control
+### Lampiran — daftar gambar
 
-**http://192.168.4.1/drive** — a page sized for one hand.
-
-* Drag the circular pad, or use **WASD / arrow keys**. `space` stops.
-* Stick **up** = lean forward = accelerate. Stick **sideways** = turn.
-* **STOP** zeroes motion instantly. **DISARM** cuts the motors.
-
-It is not a raw motor throttle. A balancing robot is steered by moving the
-angle setpoint and the yaw-rate target:
-
-```
-stick Y  ->  lean offset   0 .. ±6°     (lean forward = accelerate)
-stick X  ->  yaw target    0 .. ±140°/s (differential wheel speed)
-```
-
-Both are slewed, so a stick flick cannot step the setpoint.
-
-### Dead-man timer
-
-Every command carries an implicit "I am still here". If the control task
-does not receive one for **400 ms**, it ramps lean and yaw back to zero on
-its own — the robot settles upright and stops.
-
-This runs on the control core, not in the web task, so it still fires if
-the browser crashes, Wi-Fi drops, or the tab is backgrounded (mobile
-browsers throttle timers there, which is exactly the case it exists for).
-
-The page sends while the stick moves and at least every 150 ms otherwise,
-so the timer stays fed during steady driving.
-
-> Turning the robot requires no encoders, but it does assume the yaw sign
-> is right. If it spins by itself with the stick centred, flip
-> `IMU_YAW_SIGN` in `config.h`.
-
-### No encoders: what that means
-
-This build is **IMU-only**. The MPU6050 is the entire sensor suite: the
-complementary filter gives pitch, and the gyro gives pitch/yaw *rate*.
-`ENCODER_ENABLED` is 0 and the control code contains no encoder references
-at all, so nothing can silently fall back on wheel feedback.
-
-What that buys and costs:
-
-| | with encoders | IMU-only (this build) |
-|---|---|---|
-| balance while still | yes | **yes** |
-| hold a fixed speed | yes | no — lean = acceleration |
-| hold a fixed position | yes | no |
-| exact turn angle | yes (odometry) | no — turn rate only, slowly drifts |
-| stops when you release the stick | yes | stops *accelerating*; keeps rolling |
-
-Practically:
-
-* **The stick is an accelerator, not a speed dial.** Lean forward and the
-  robot keeps speeding up for as long as you hold it; centre it and it stops
-  accelerating but coasts. Pull back to brake.
-* **Straight-line heading drifts slowly** because there is no wheel
-  odometry to cross-check the gyro. The yaw damping visibly limits it, but
-  over tens of seconds the robot will wander. That is inherent to IMU-only,
-  not a bug.
-* **Startup calibration matters more.** The gyro bias measured while the
-  robot sits still is what keeps the drift small; moving during the ~1.6 s
-  calibration shows up as a constant rotation later.
-
-If you later fit the encoder discs, set `ENCODER_ENABLED` to 1 and the
-velocity-loop scaffold in `control.cpp` switches on — that is what makes
-speed/position hold possible.
-
----
-
-## Console commands
-
-The serial port and the dashboard share one parser, so the syntax is
-identical in both places.
-
-| command | action |
+| Gambar | File |
 |---|---|
-| `a` / `d` | arm / disarm |
-| `z` | zero setpoint — current lean becomes upright |
-| `t1.5` | set target lean to +1.5° |
-| `c` | re-calibrate gyro (hold still) |
-| `s` | status dump |
-| `p0.35` / `i1.2` / `k0.006` | live-tune Kp / Ki / Kd |
-| `v` | toggle the serial plot stream |
-| `x` | Wi-Fi off (robot keeps running) |
-| `?` | help |
-
-The plot stream is directly plottable in the Arduino IDE Serial Plotter:
-
-```
-pitch:1.23,rate:-2.1,sp:0.00,out:0.043,L:0.03,R:0.05,jitter:84,hz:249.8
-```
-
-## The core split you asked for
-
-| | core | task | priority | rate | job |
-|---|---|---|---|---|---|
-| **input** | 1 | `imu` | 6 | 500 Hz | I2C burst read, complementary filter, publish |
-| **output** | 0 | `control` | 20 | 250 Hz | PID, yaw-rate tracking, PWM to DRV8833 |
-| housekeeping | 1 | `loop()` | 1 | 25 Hz + web | console, telemetry, HTTP |
-
-The S3 only has core 0 and core 1, so "core 2 = output" is core 0 in code —
-see `CORE_OUTPUT` in `include/config.h`.
-
-## Interrupts
-
-* **MPU6050 INT → GPIO 10.** The chip raises a 50 µs data-ready pulse at
-  every sample. The ISR does exactly one thing: `vTaskNotifyGiveFromISR()`
-  on the IMU task. No I2C inside the ISR, no flag polling, no timer drift —
-  the sample rate *is* the chip's sample rate. This wire is optional (the
-  firmware polls without it), but leaving it off costs sample-rate accuracy.
-* **PCNT quadrature — not used here.** Encoder support is compiled out
-  (`ENCODER_ENABLED 0`); the robot runs on the IMU alone. If you ever fit
-  the discs, set it to 1 and quadrature decoding runs in silicon with zero
-  CPU cost.
-* **Timeouts everywhere.** If the interrupt stops (or INT is not wired), the
-  IMU task falls back to polling on a 3-sample-period timeout and prints a
-  `no INT pulse seen` warning; if the IMU task stops, the control task sees a
-  stale timestamp and cuts the motors.
-
-## Safety behaviour
-
-| event | reaction |
-|---|---|
-| IMU data older than 30 ms | `FAILSAFE`, motors coast |
-| tilt beyond ±45° | disarm, coast (it fell) |
-| arm attempt while tilted/moving | refused, reason printed |
-| PWM step demand | slew-limited to 8 units/s (protects the gearbox) |
-| Wi-Fi hogging core 0 | control task is above lwIP, below the Wi-Fi driver |
-
-Motors always come up **coasting** at boot.
-
-## Tuning without a laptop
-
-The intended workflow is: prop the robot upright on a stand, join the
-Wi-Fi, open the dashboard on your phone, press `CALIBRATE`, then `ZERO`,
-then drag `Kp` up until it oscillates. Full procedure in
-`docs/ARCHITECTURE.md`.
+| Diagram blok sistem | `assets/blok_diagram.png` |
+| Skema rangkaian / pin map | `assets/skema_wiring.png` |
+| Serial Plotter | `assets/serial_plotter.png` |
+| Analisis sumbu & gain | `assets/analisis_sumbu_gain.png` |
+| Respons gangguan | `assets/grafik_respons.png` |
+| Peta stabilitas | `assets/peta_stabilitas.png` |
+| Render chassis | `assets/chassis_iso.png` |
+| Foto robot | *`assets/foto_robot.jpg` — diisi setelah pengujian* |
