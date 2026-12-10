@@ -149,15 +149,16 @@ Motor selalu dalam keadaan *coast* saat boot.
 **Auto-arm.** Setelah kalibrasi giroskop selesai, pengendali menunggu robot
 berdiri tegak (galat < `ARM_TILT_DEG` 10° dan laju < `ARM_RATE_DPS` 60 dps)
 selama `AUTO_ARM_HOLD_MS` 300 ms, lalu *arm* sendiri — jadi robot langsung
-menyeimbangkan diri begitu daya masuk, tanpa menekan `a` atau membuka
-dashboard. Sifatnya **sekali jalan** dan sengaja dibuat konservatif:
+menyeimbangkan diri begitu ditegakkan, tanpa menekan `a` atau membuka
+dashboard. Penawarannya **terbuka sepanjang sesi** (`AUTO_ARM_WINDOW_MS 0`),
+jadi tidak masalah kalau board sempat menyala saat robot masih tergeletak:
+berdirikan saja, dan ia *arm* sendiri. Batasannya:
 
-* hanya terjadi dalam `AUTO_ARM_WINDOW_MS` 8 detik sejak sampel IMU valid
-  pertama; kalau robot di-*boot* dalam posisi tidur/miring, tawaran itu
-  kedaluwarsa dan robot menunggu perintah;
-* perintah `d` (atau tombol DISARM) membatalkan auto-arm secara permanen;
-* setelah jatuh (`tilt cutoff`) atau `FAILSAFE`, robot **tidak** akan
-  *arm* sendiri lagi — harus `a` atau dashboard/Blynk;
+* jeda `AUTO_ARM_COOLDOWN_MS` 1 detik setelah *disarm*, supaya jatuh tidak
+  langsung berubah menjadi *arm* ulang;
+* perintah `d` (atau tombol DISARM) membatalkan auto-arm sampai daya
+  dimatikan — robot tetap menurut dan tidak *arm* sendiri;
+* `FAILSAFE` juga membatalkan auto-arm;
 * `AUTO_ARM 0` di `include/config.h` mengembalikan perilaku lama
   (hanya *arm* lewat perintah).
 
@@ -415,8 +416,8 @@ pitch:1.23,rate:-2.1,sp:0.00,out:0.043,L:0.03,R:0.05,jitter:84,hz:249.8
 
 | Metrik | Nilai |
 |---|---|
-| RAM | 49.628 byte / 327.680 byte (**15,1 %**) |
-| Flash | 838.889 byte / 3.342.336 byte (**25,1 %**) |
+| RAM | 49.636 byte / 327.680 byte (**15,1 %**) |
+| Flash | 838.845 byte / 3.342.336 byte (**25,1 %**) |
 | Waktu build bersih | ± 43 detik |
 | Target | `esp32-s3-devkitc-1`, Arduino framework, platform `espressif32 @ 6.13.0` |
 

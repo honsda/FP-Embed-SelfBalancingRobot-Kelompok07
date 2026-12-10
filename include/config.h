@@ -66,7 +66,10 @@
 
 /* Flip to -1.0f if the module is mounted upside-down: arm the robot, tilt
  * it forward by hand and check that `pitch` goes POSITIVE. If it goes
- * negative, flip this rather than touching the maths. */
+ * negative, flip this rather than touching the maths.
+ *
+ * This build: +1.0f is correct on the real robot (verified on the bench -
+ * with -1.0f the wheels pushed away from the fall). */
 constexpr float IMU_PITCH_SIGN = 1.0f;
 
 /* ---------------------------------------------------------------------
@@ -149,21 +152,31 @@ constexpr bool MOTOR_R_INVERT = false;
 /* ---------------------------------------------------------------------
  *  AUTO-ARM (balance as soon as the robot is powered up)
  *
- *  After the gyro calibration finishes the controller waits for the robot
- *  to sit upright and still for AUTO_ARM_HOLD_MS, then arms itself. This
- *  is a ONE-SHOT: once it has armed (or once the user sends `d`), it never
- *  auto-arms again - a robot that has fallen while disarmed will not spin
- *  up on its own when someone picks it up. Explicit `a` still works.
+ *  The controller arms itself when the robot sits upright and still for
+ *  AUTO_ARM_HOLD_MS. The offer stays open for the whole session, so it
+ *  does not matter whether the board was powered up while the robot was
+ *  lying down: stand it up and it comes alive.
  *
- *  The window stops auto-arm if the robot boots lying on its side: after
- *  AUTO_ARM_WINDOW_MS from the first valid IMU sample the offer expires
- *  and the controller just waits for a command.
+ *  Safety rules:
+ *    - explicit `d` (or the dashboard DISARM) cancels auto-arm until the
+ *      next power-up, and the robot stays down;
+ *    - a FAILSAFE cancels it too;
+ *    - after any disarm there is a AUTO_ARM_COOLDOWN_MS pause, so a fall
+ *      does not bounce straight back into an arm;
+ *    - it only arms while |pitch| <= AUTO_TRIM_MAX_DEG, so a robot held
+ *      at a strange angle is left alone.
  *
  *  Set AUTO_ARM to 0 for a build that only arms on command.
  * ------------------------------------------------------------------- */
 #define AUTO_ARM            1
 #define AUTO_ARM_HOLD_MS    300
-#define AUTO_ARM_WINDOW_MS  8000
+/* 0 = the offer never expires: the robot arms the moment it is stood
+ * upright, however long after boot that happens. Set e.g. 8000 to only
+ * allow auto-arm during the first 8 s after power-up. */
+#define AUTO_ARM_WINDOW_MS  0
+/* After a disarm, wait this long before offering auto-arm again, so a
+ * fall does not turn into an instant re-arm. */
+#define AUTO_ARM_COOLDOWN_MS 1000
 
 /* ---------------------------------------------------------------------
  *  AUTO-TRIM (learn the upright angle at boot)

@@ -60,6 +60,7 @@ uint32_t s_loops  = 0;
 uint32_t s_faults = 0;
 bool     s_armed  = false;
 BotMode  s_mode   = BotMode::BOOT;
+int64_t  s_lastDisarmUs = 0;   // auto-arm cooldown
 
 /* Bench motor test from the serial console (m<duty>, 3 s, auto-stop). */
 int64_t  s_testUntil = 0;
@@ -105,6 +106,7 @@ void publish() {
 void disarm(const char* why) {
   if (s_armed) logq::writef("[ctl] DISARM (%s)", why);
   s_armed = false;
+  s_lastDisarmUs = esp_timer_get_time();
   s_pid.reset();
   s_mode = BotMode::DISARMED;
   s_outL = 0.0f;
@@ -114,11 +116,12 @@ void disarm(const char* why) {
 }
 
 /* Arm without a command once the robot has been upright and still for
- * AUTO_ARM_HOLD_MS. Cancelled by an explicit disarm and never re-arms
- * after the one shot. */
+ * AUTO_ARM_HOLD_MS. The offer stays open all session; an explicit disarm
+ * or a failsafe cancels it until the next power-up. */
 void tryAutoArm(const ImuState& imu, const int64_t now) {
 #if AUTO_ARM
   if (!s_autoArm) return;
+  if (s_armed) { s_uprightUs = 0; return; }
 
   if (s_firstImuUs == 0) {
     s_firstImuUs = now;
@@ -127,6 +130,13 @@ void tryAutoArm(const ImuState& imu, const int64_t now) {
   }
 
   if (s_mode == BotMode::FAILSAFE) {
+    s_uprightUs = 0;
+    return;
+  }
+
+  /* Do not bounce straight back up after a fall or a bench test. */
+  if (s_lastDisarmUs != 0 &&
+      (now - s_lastDisarmUs) < (int64_t)AUTO_ARM_COOLDOWN_MS * 1000) {
     s_uprightUs = 0;
     return;
   }
@@ -141,10 +151,12 @@ void tryAutoArm(const ImuState& imu, const int64_t now) {
 #endif
   if (!upright) {
     s_uprightUs = 0;
+#if AUTO_ARM_WINDOW_MS > 0
     if ((now - s_firstImuUs) > (int64_t)AUTO_ARM_WINDOW_MS * 1000) {
       s_autoArm = false;
       logq::writef("[ctl] auto-arm window expired - waiting for command");
     }
+#endif
     return;
   }
 
@@ -161,7 +173,6 @@ void tryAutoArm(const ImuState& imu, const int64_t now) {
   logq::writef("[ctl] auto-trim: sp = %+.2f deg", s_trim);
 #endif
 
-  s_autoArm   = false;          // one shot
   s_uprightUs = 0;
   s_armed = true;
   s_mode  = BotMode::ARMED;

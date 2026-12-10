@@ -190,7 +190,11 @@ bool calibrateGyro() {
     const float az = r.az / ACCEL_LSB_PER_G;
     float seedPitch, seedRoll, seedRate;
     axisTilt(ax, ay, az, 0.0f, 0.0f, seedPitch, seedRoll, seedRate);
-    s_pitch = seedPitch;
+    /* The running filter applies IMU_PITCH_SIGN to both the accelerometer
+     * term and the gyro integration; the seed must use the same sign or
+     * the complementary filter starts from the wrong side and takes ~1 s
+     * to converge (which is when auto-arm is trying to make a decision). */
+    s_pitch = seedPitch * IMU_PITCH_SIGN;
     s_roll  = seedRoll;
   }
 

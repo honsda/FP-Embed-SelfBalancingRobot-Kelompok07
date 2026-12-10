@@ -178,7 +178,9 @@ a manual arm uses, plus a hold:
 tilt = |pitch - setpoint|
 if (tilt < ARM_TILT_DEG && |pitchRate| < ARM_RATE_DPS) held++;
 else held = 0;
-if (held >= AUTO_ARM_HOLD_MS) { trim = pitch; arm(); autoArmOffered = false; }
+if (held >= AUTO_ARM_HOLD_MS && now - lastDisarm > AUTO_ARM_COOLDOWN) {
+  trim = pitch; arm();
+}
 ```
 
 `trim = pitch` is the second half of the fix. The V3.6 chassis rests at
@@ -198,13 +200,13 @@ Four properties matter:
 * **It zeroes the setpoint.** `AUTO_TRIM` makes the measured upright angle
   the balance target, which removes the constant integral drive that made
   the robot run away on the first attempt.
-* **One shot.** `autoArmOffered` is cleared when it fires, when the user
-  sends `a`/`d`, and on `FAILSAFE`. A robot that fell while disarmed will
-  not spin up when someone picks it up, and a `tilt cutoff` disarm stays
-  disarmed.
-* **Bounded window.** If the robot is booted lying on its side, the offer
-  expires `AUTO_ARM_WINDOW_MS` (8 s) after the first valid sample instead
-  of lurking until the chassis is later stood up.
+* **A standing offer.** Unlike the first revision, arming does not consume
+  the offer. The robot may be powered up lying on its side; when it is
+  later stood upright it arms within 300 ms. A 1 s cooldown after any
+  disarm keeps a fall from bouncing straight back into an arm.
+* **A human can always stop it.** `d` (serial, dashboard, Blynk) clears
+  the offer until the next power-up; `FAILSAFE` does the same. A robot put
+  down on purpose stays down.
 * **No new failure mode.** Auto-arm only chooses *when* to call the same
   arm path; the tilt cutoff, IMU failsafe and dead-man timer are unchanged.
 
