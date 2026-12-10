@@ -61,6 +61,13 @@ uint32_t s_faults = 0;
 bool     s_armed  = false;
 BotMode  s_mode   = BotMode::BOOT;
 
+/* Auto-arm: offered once, right after boot. See config.h. */
+#if AUTO_ARM
+bool    s_autoArm     = true;
+int64_t s_uprightUs   = 0;   // 0 = not upright right now
+int64_t s_firstImuUs  = 0;   // first valid sample => start of the window
+#endif
+
 /* Loop-timing instrumentation. Once Wi-Fi is enabled this is the number
  * that tells you whether the network stack is eating your control loop. */
 int64_t  s_lastIter   = 0;
@@ -102,6 +109,50 @@ void disarm(const char* why) {
   s_right.coast();
 }
 
+/* Arm without a command once the robot has been upright and still for
+ * AUTO_ARM_HOLD_MS. Cancelled by an explicit disarm and never re-arms
+ * after the one shot. */
+void tryAutoArm(const ImuState& imu, const int64_t now) {
+#if AUTO_ARM
+  if (!s_autoArm) return;
+
+  if (s_firstImuUs == 0) {
+    s_firstImuUs = now;
+    logq::writef("[ctl] auto-arm: watching (hold upright %u ms)",
+                 (unsigned)AUTO_ARM_HOLD_MS);
+  }
+
+  if (s_mode == BotMode::FAILSAFE) {
+    s_uprightUs = 0;
+    return;
+  }
+
+  const float tilt = fabsf(imu.pitch - effectiveSetpoint());
+  if (tilt >= ARM_TILT_DEG || fabsf(imu.pitchRate) >= ARM_RATE_DPS) {
+    s_uprightUs = 0;
+    if ((now - s_firstImuUs) > (int64_t)AUTO_ARM_WINDOW_MS * 1000) {
+      s_autoArm = false;
+      logq::writef("[ctl] auto-arm window expired - waiting for command");
+    }
+    return;
+  }
+
+  if (s_uprightUs == 0) {
+    s_uprightUs = now;
+    return;
+  }
+  if ((now - s_uprightUs) < (int64_t)AUTO_ARM_HOLD_MS * 1000) return;
+
+  s_autoArm   = false;          // one shot
+  s_uprightUs = 0;
+  s_armed = true;
+  s_mode  = BotMode::ARMED;
+  s_pid.reset();
+  logq::writef("[ctl] AUTO-ARM (pitch %+.1f deg, upright %u ms)",
+               imu.pitch, (unsigned)AUTO_ARM_HOLD_MS);
+#endif
+}
+
 void trackTiming() {
   const int64_t now = esp_timer_get_time();
 
@@ -139,6 +190,11 @@ void updateRemote(const int64_t now) {
 void handleCommands(const ImuState& imu) {
   bool want = false;
   if (shared::takeArmRequest(&want)) {
+#if AUTO_ARM
+    /* A human decision always wins over the boot-time offer. */
+    s_autoArm   = false;
+    s_uprightUs = 0;
+#endif
     if (!want) {
       disarm("request");
     } else {
@@ -181,6 +237,10 @@ void step() {
       logq::writef("[ctl] FAILSAFE: no IMU data -> coasting");
       s_armed = false;
       s_pid.reset();
+#if AUTO_ARM
+      s_autoArm   = false;
+      s_uprightUs = 0;
+#endif
     }
     s_outL = s_outR = 0.0f;
     s_left.coast();
@@ -191,6 +251,8 @@ void step() {
   if (s_mode == BotMode::FAILSAFE) {
     s_mode = BotMode::DISARMED;
   }
+
+  tryAutoArm(imu, now);
 
   if (!s_armed) {
     if (s_mode != BotMode::CALIBRATING) s_mode = BotMode::DISARMED;

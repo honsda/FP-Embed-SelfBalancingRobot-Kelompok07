@@ -160,6 +160,36 @@ Because this lives on the control core, it is immune to the web task
 hanging, the browser dying, or Wi-Fi dropping. Losing the controller
 cannot leave the robot driving into a wall.
 
+### Auto-arm at boot
+
+The robot is expected to balance the moment power is applied, so the
+control task offers one automatic arm per boot. The gate is the same test
+a manual arm uses, plus a hold:
+
+```c
+tilt = |pitch - setpoint|
+if (tilt < ARM_TILT_DEG && |pitchRate| < ARM_RATE_DPS) held++;
+else held = 0;
+if (held >= AUTO_ARM_HOLD_MS) { arm(); autoArmOffered = false; }
+```
+
+Four properties matter:
+
+* **It cannot fire before the IMU is trustworthy.** `step()` returns early
+  on a stale snapshot, so auto-arm only sees samples published after gyro
+  calibration. The 300 ms hold is measured on that real data.
+* **One shot.** `autoArmOffered` is cleared when it fires, when the user
+  sends `a`/`d`, and on `FAILSAFE`. A robot that fell while disarmed will
+  not spin up when someone picks it up, and a `tilt cutoff` disarm stays
+  disarmed.
+* **Bounded window.** If the robot is booted lying on its side, the offer
+  expires `AUTO_ARM_WINDOW_MS` (8 s) after the first valid sample instead
+  of lurking until the chassis is later stood up.
+* **No new failure mode.** Auto-arm only chooses *when* to call the same
+  arm path; the tilt cutoff, IMU failsafe and dead-man timer are unchanged.
+
+`AUTO_ARM 0` in `config.h` restores command-only arming for bench work.
+
 ## Dashboard and the Wi-Fi tax
 
 The ESP32-S3 Arduino build pins the Wi-Fi driver tasks to **core 0**. That

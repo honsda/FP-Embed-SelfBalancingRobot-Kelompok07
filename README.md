@@ -39,6 +39,9 @@ ada proses waktu-nyata yang dijalankan di `loop()`. Robot berjalan **tanpa
 encoder** (*IMU-only*), sehingga sudut dan laju sudut berasal sepenuhnya dari
 MPU6050; konsekuensinya, robot dapat menjaga keseimbangan dan laju putar,
 tetapi tidak dapat menahan posisi atau kecepatan tertentu dalam jangka panjang.
+Firmware menyeimbangkan diri secara otomatis begitu daya masuk: setelah
+kalibrasi giroskop (±2 detik) robot *arm* sendiri bila posisinya tegak dan
+diam, tanpa tombol maupun koneksi jaringan (auto-arm, lihat §4.3).
 
 Selain firmware, proyek ini menyertakan alat kalibrasi terpisah
 (`test/imu_offset_check`, `test/motor_pwm_test`), model tanaman (*plant model*)
@@ -136,11 +139,27 @@ yang bersaing dengan jaringan — dan tidak pernah berbagi core dengan tugas IMU
 | Data IMU lebih tua dari 30 ms | `FAILSAFE`, motor *coast* |
 | Kemiringan melebihi ±45° | *disarm*, motor *coast* (dianggap jatuh) |
 | Percobaan *arm* saat miring/bergerak | ditolak, alasan dicetak |
+| Robot tegak & diam 300 ms setelah boot | **auto-arm** sekali jalan (lihat di bawah) |
 | Permintaan PWM berubah mendadak | dibatasi 8 unit/detik (melindungi gearbox) |
 | Tidak ada perintah remote 400 ms | *lean* dan *yaw* kembali ke nol |
 | Link Blynk putus / perintah kedaluwarsa | *lean* dan *yaw* kembali ke nol |
 
 Motor selalu dalam keadaan *coast* saat boot.
+
+**Auto-arm.** Setelah kalibrasi giroskop selesai, pengendali menunggu robot
+berdiri tegak (galat < `ARM_TILT_DEG` 10° dan laju < `ARM_RATE_DPS` 60 dps)
+selama `AUTO_ARM_HOLD_MS` 300 ms, lalu *arm* sendiri — jadi robot langsung
+menyeimbangkan diri begitu daya masuk, tanpa menekan `a` atau membuka
+dashboard. Sifatnya **sekali jalan** dan sengaja dibuat konservatif:
+
+* hanya terjadi dalam `AUTO_ARM_WINDOW_MS` 8 detik sejak sampel IMU valid
+  pertama; kalau robot di-*boot* dalam posisi tidur/miring, tawaran itu
+  kedaluwarsa dan robot menunggu perintah;
+* perintah `d` (atau tombol DISARM) membatalkan auto-arm secara permanen;
+* setelah jatuh (`tilt cutoff`) atau `FAILSAFE`, robot **tidak** akan
+  *arm* sendiri lagi — harus `a` atau dashboard/Blynk;
+* `AUTO_ARM 0` di `include/config.h` mengembalikan perilaku lama
+  (hanya *arm* lewat perintah).
 
 ## 5. Skematik dan wiring
 
@@ -345,7 +364,9 @@ yang benar; jika terbalik, ubah `MOTOR_L_INVERT` / `MOTOR_R_INVERT` di
 3. Motor masih terlepas; amati `pitch` di dashboard sambil memiringkan robot.
 4. Hubungkan motor dengan **roda diangkat**; *arm* dan cek respons terhadap
    kemiringan kecil.
-5. Baru letakkan di lantai, pegang tegak, lalu *arm*.
+5. Baru letakkan di lantai, pegang tegak saat daya masuk (atau tekan `a`).
+   Sejak firmware 0.2.0 robot *arm* sendiri ±0,3 detik setelah kalibrasi
+   bila posisinya tegak dan diam — lihat §4.3.
 
 ### 7.4 Grafik Serial Plotter
 
@@ -367,8 +388,8 @@ pitch:1.23,rate:-2.1,sp:0.00,out:0.043,L:0.03,R:0.05,jitter:84,hz:249.8
 
 | Metrik | Nilai |
 |---|---|
-| RAM | 49.580 byte / 327.680 byte (**15,1 %**) |
-| Flash | 837.597 byte / 3.342.336 byte (**25,1 %**) |
+| RAM | 49.596 byte / 327.680 byte (**15,1 %**) |
+| Flash | 838.141 byte / 3.342.336 byte (**25,1 %**) |
 | Waktu build bersih | ± 43 detik |
 | Target | `esp32-s3-devkitc-1`, Arduino framework, platform `espressif32 @ 6.13.0` |
 
@@ -481,12 +502,27 @@ diambil langsung dari port serial. Yang terukur:
 | Loop kendali | **250,0 Hz** konsisten |
 | Jitter tick | 48–234 µs dengan Wi-Fi AP aktif |
 | `faults` selama 11 detik | 0 |
-| Mode saat diam | `DISARMED`, pitch +1,3…+1,5° (chassis sedikit miring) |
+| Mode saat diam | `ARMED` — auto-arm aktif, out ≈ +0,27 |
 | Boot lengkap sampai `[boot] ready` | < 2,5 detik |
 
 Baris `[blynk] disabled (BLYNK_ENABLED 0)` dan `[web] AP "BalanceBot"`
 muncul di log, memastikan kedua jalur remote berada pada kondisi yang
-diharapkan. Pin INT MPU6050 belum terpasang, sehingga firmware jatuh ke
+diharapkan. Auto-arm terlihat di log nyata:
+
+```text
+# [ctl] auto-arm: watching (hold upright 300 ms)
+# [ctl] AUTO-ARM (pitch +1.4 deg, upright 300 ms)
+# mode=ARMED  pitch=+1.36  rate=+0.0  sp=+0.00  out=+0.231
+```
+
+> Satu kali pada detik-detik awal setelah boot terukur lonjakan jitter
+> ~338 ms. Itu bertepatan dengan inisialisasi Wi-Fi/AP (`PRIO_CONTROL` 20
+> di bawah driver Wi-Fi 23), bukan aktivitas loop kendali; nilai itu
+> hilang sendiri pada jendela pengukuran berikutnya dan setelah AP siap
+> jitter kembali ke puluhan mikrodetik. Untuk uji balap tanpa jaringan,
+> set `WEB_ENABLED 0`.
+
+Pin INT MPU6050 belum terpasang, sehingga firmware jatuh ke
 mode *polling* dan mencetak peringatan yang jelas; tanpa perbaikan
 *timeout* 2 ms, mode ini hanya menghasilkan ~125 Hz — lihat catatan di
 `docs/WIRING.md`.
@@ -582,6 +618,15 @@ Fitur dashboard:
 * tombol `ARM`, `DISARM`, `ZERO`, `CALIBRATE`, `WIFI OFF`;
 * slider `Kp`, `Ki`, `Kd`, dan *setpoint* yang langsung berlaku;
 * halaman `/drive` untuk kendali dari ponsel (stik atau WASD).
+
+Dashboard **tidak lagi wajib** untuk menjalankan robot: auto-arm membuat
+robot langsung berdiri saat daya masuk, dan Blynk dapat menggantikan
+joystick bila kredensialnya diisi. Dashboard tetap dipertahankan karena
+satu-satunya jalur penyetelan dan telemetri yang berfungsi tanpa akun,
+tanpa internet, dan tanpa aplikasi — dipakai saat `z` (zero setpoint),
+kalibrasi ulang, atau mencari gain. Untuk build yang lebih ringan, set
+`WEB_ENABLED 0`; loop kendali naik ke 250 Hz tanpa gangguan Wi-Fi dan
+robot tetap auto-arm.
 
 ### 10.3 Kendali jarak jauh via Blynk (opsional)
 

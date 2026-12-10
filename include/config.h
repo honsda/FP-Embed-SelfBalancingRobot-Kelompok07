@@ -137,6 +137,25 @@ constexpr bool MOTOR_R_INVERT = false;
 #define TILT_CUTOFF_DEG   45.0f    // beyond this: disarm + coast
 #define ARM_TILT_DEG      10.0f    // only arm when near upright
 #define ARM_RATE_DPS      60.0f
+
+/* ---------------------------------------------------------------------
+ *  AUTO-ARM (balance as soon as the robot is powered up)
+ *
+ *  After the gyro calibration finishes the controller waits for the robot
+ *  to sit upright and still for AUTO_ARM_HOLD_MS, then arms itself. This
+ *  is a ONE-SHOT: once it has armed (or once the user sends `d`), it never
+ *  auto-arms again - a robot that has fallen while disarmed will not spin
+ *  up on its own when someone picks it up. Explicit `a` still works.
+ *
+ *  The window stops auto-arm if the robot boots lying on its side: after
+ *  AUTO_ARM_WINDOW_MS from the first valid IMU sample the offer expires
+ *  and the controller just waits for a command.
+ *
+ *  Set AUTO_ARM to 0 for a build that only arms on command.
+ * ------------------------------------------------------------------- */
+#define AUTO_ARM            1
+#define AUTO_ARM_HOLD_MS    300
+#define AUTO_ARM_WINDOW_MS  8000
 #define CALIB_SAMPLES     800      // gyro bias averaging (1.6 s @ 500 Hz)
 #define CALIB_MAX_SPREAD  4.0f     // dps; more motion => calibration fails
 
