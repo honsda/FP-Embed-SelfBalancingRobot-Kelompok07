@@ -215,6 +215,48 @@ core 1, where it can only steal idle time.
 | RAM once Wi-Fi is up | +29 KB (49 KB total, 15% of the heap) |
 | per poll | ~250 byte JSON, ~1 ms of core-1 idle time |
 
+## Blynk: the cloud as a setpoint source
+
+`blynkcloud.cpp` is the optional Blynk client. It is compiled only when
+`BLYNK_ENABLED 1`; otherwise it is three empty stubs, so the default build
+has no Blynk symbols and no credentials.
+
+The rule that keeps it safe is the same one the dashboard follows: **the
+network writes a setpoint, never a duty**. `BLYNK_WRITE(V0/V1)` stores a
+lean angle and a yaw rate, and `poll()` hands them to `control::setDrive()`
+— the exact function the HTTP `/api/drive` endpoint uses. The PID, the
+failsafe checks and the 400 ms dead-man timer all stay local and unchanged.
+
+Three details are deliberate:
+
+* **No `syncVirtual()` on connect.** Syncing `V0/V1/V2` would replay the
+  last values stored in the cloud. A switch left ON from yesterday would
+  arm the robot during boot. Instead the device *writes* its real arm state
+  to `V2` so the widget catches up.
+* **A 1.2 s replay window.** Blynk only pushes a value when it changes, so
+  a slider would starve the 400 ms watchdog. The last command is re-sent
+  at 25 Hz for `BLYNK_CMD_HOLD_MS`, then dropped. A joystick, which streams
+  while touched, behaves normally; a slider stops the robot after 1.2 s.
+* **AP+STA.** `webui::begin()` selects `WIFI_AP_STA` when Blynk is enabled,
+  so the dashboard AP on `192.168.4.1` survives a dead router. If
+  `WEB_ENABLED 0` there is no AP, but Blynk still runs.
+
+Traffic budget: 4 telemetry pins at 2 Hz = 8 outgoing commands/s, under
+`BLYNK_MSG_LIMIT` (15/s). Exceeding that limit makes `sendCmd()` spin in
+`run()` until the slot frees, which would show up as `loop()` jitter — not
+as a control failure, since the control task is on the other core.
+
+Protocol work happens in `loop()` at priority 1 on core 1, next to the HTTP
+server. Cloud latency (100–500 ms) is irrelevant to balance because the
+robot never waits for the cloud to decide how to stay upright.
+
+Two costs are worth knowing. `WiFi.setSleep(false)` is called before the
+join so that the station does not add 100–300 ms of latency, which costs a
+few tens of mA. And a *reconnect* attempt runs inside `loop()`: a dead
+router can block that task for a few seconds, which stalls the console and
+the dashboard but not the IMU task (priority 6, same core) or the control
+task (other core).
+
 ## Tuning, in the only order that works
 
 > The shipped defaults (`Kp 0.090`, `Ki 0.150`, `Kd 0.0060`) are not

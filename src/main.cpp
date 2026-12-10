@@ -1,5 +1,6 @@
 #include <Arduino.h>
 
+#include "blynkcloud.h"
 #include "config.h"
 #include "control.h"
 #include "imu.h"
@@ -90,6 +91,7 @@ void setup() {
 
   telemetry::begin();
   webui::begin();
+  blynkcloud::begin();   // no-op unless BLYNK_ENABLED 1
   s_lastProbe = millis();
 
   Serial.println("[boot] ready.  'a' = arm, 'd' = disarm, '?' = help");
@@ -113,5 +115,6 @@ void loop() {
 
   telemetry::poll();
   webui::poll();
+  blynkcloud::poll();    // Blynk.run(): protocol + 2 Hz telemetry
   vTaskDelay(1);
 }

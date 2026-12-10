@@ -11,6 +11,7 @@
 #include <ESPmDNS.h>
 #endif
 
+#include "blynkcloud.h"
 #include "cmd.h"
 #include "control.h"
 #include "dashboard_html.h"
@@ -52,7 +53,8 @@ String stateJson() {
            "\"jitter\":%lu,\"hz\":%.1f,\"up\":%lu,\"rc\":%s,"
            "\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,"
            "\"gx\":%.2f,\"gy\":%.2f,\"gz\":%.2f,"
-           "\"roll\":%.2f,\"yaw\":%.2f,\"imu_dt\":%.3f,\"imu\":%s}",
+           "\"roll\":%.2f,\"yaw\":%.2f,\"imu_dt\":%.3f,\"imu\":%s,"
+           "\"blynk\":%s}",
            modeName(shared::mode()), m.pitch, m.pitchRate,
            control::setpoint(), d.pidOut, d.throttleL, d.throttleR,
            kp, ki, kd,
@@ -64,7 +66,8 @@ String stateJson() {
            m.ax, m.ay, m.az,
            m.gx, m.gy, m.gz,
            m.roll, m.yawRate, m.dt * 1000.0f,
-           m.valid ? "true" : "false");
+           m.valid ? "true" : "false",
+           blynkcloud::connected() ? "true" : "false");
   return String(b);
 }
 
@@ -126,7 +129,14 @@ namespace webui {
 
 void begin() {
   WiFi.persistent(false);
+
+#if BLYNK_ENABLED
+  /* AP+STA: the dashboard AP stays up on 192.168.4.1 and the station
+   * interface is free for blynkcloud::begin() to join the router. */
+  WiFi.mode(WIFI_AP_STA);
+#else
   WiFi.mode(WIFI_AP);
+#endif
 
   if (!WiFi.softAP(WIFI_SSID, WIFI_PASS)) {
     Serial.println("[web] softAP failed - dashboard unavailable");

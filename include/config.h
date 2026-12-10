@@ -181,3 +181,41 @@ constexpr float IMU_YAW_SIGN = 1.0f;   // flip to -1.0f if it spins by itself
 #define WEB_PORT      80
 #define WEB_MDNS      1                 // balancebot.local (adds a low-prio task)
 #define WEB_MDNS_HOST "balancebot"
+
+/* ---------------------------------------------------------------------
+ *  BLYNK CLOUD (remote control over the internet)
+ *
+ *  "blink" in the brief means Blynk. It is a SETPOINT source only: the
+ *  app writes a lean angle and a yaw rate, and the local 250 Hz PID does
+ *  the balancing exactly as it does for the dashboard joystick. No number
+ *  arriving over the network ever reaches the motors directly.
+ *
+ *  Setup (full table in README section 10.3):
+ *    1. copy include/blynk_secrets.h.example -> include/blynk_secrets.h
+ *    2. fill in template ID/name, auth token, 2.4 GHz Wi-Fi
+ *    3. set BLYNK_ENABLED to 1 here
+ *  With BLYNK_ENABLED 0 this whole module compiles to empty stubs, so the
+ *  project builds and runs with no account and no secrets file.
+ *
+ *  Datastreams (Blynk console -> template -> Datastreams):
+ *    V0  double   lean setpoint   -RC_MAX_LEAN_DEG .. +RC_MAX_LEAN_DEG
+ *    V1  double   yaw rate        -RC_MAX_YAW_DPS  .. +RC_MAX_YAW_DPS
+ *    V2  integer  arm switch      0 = disarm, 1 = arm
+ *    V3  double   telemetry pitch (read-only)
+ *    V4  double   telemetry rate  (read-only)
+ *    V5  double   telemetry duty  (read-only)
+ *    V6  string   telemetry mode  (read-only)
+ *
+ *  The station link keeps the soft AP alive (WIFI_AP_STA), so the local
+ *  dashboard at 192.168.4.1 still works when the router or the internet
+ *  is gone.
+ * ------------------------------------------------------------------- */
+#ifndef BLYNK_ENABLED
+#define BLYNK_ENABLED 0
+#endif
+
+#define BLYNK_TELEMETRY_MS  500         // 2 Hz -> 8 writes/s over 4 pins
+                                        // (Blynk floods above ~10 writes/s)
+#define BLYNK_CMD_HOLD_MS   1200        // a V0/V1 value is re-sent for this long
+                                        // after the last update, then the
+                                        // 400 ms RC watchdog takes over

@@ -43,10 +43,12 @@ tetapi tidak dapat menahan posisi atau kecepatan tertentu dalam jangka panjang.
 Selain firmware, proyek ini menyertakan alat kalibrasi terpisah
 (`test/imu_offset_check`, `test/motor_pwm_test`), model tanaman (*plant model*)
 beserta kalibrasi gain di `sim/`, dan chassis parametrik 100 × 100 mm di
-`cad/`. Hasil simulasi menunjukkan gain bawaan mampu memulihkan kemiringan
-hingga **15°** dan tetap seimbang pada ketidakcocokan massa/CG/torsi hingga
-±40 %, dengan batas pemulihan 8,9°–15,1° pada rentang itu. Firmware berhasil
-dibangun dengan penggunaan **RAM 15,1 %** dan **flash 25,1 %**.
+`cad/`. Kendali jarak jauh tersedia lewat dashboard lokal dan, secara
+opsional, lewat **Blynk Cloud** (`BLYNK_ENABLED`). Hasil simulasi menunjukkan
+gain bawaan mampu memulihkan kemiringan hingga **15°** dan tetap seimbang
+pada ketidakcocokan massa/CG/torsi hingga ±40 %, dengan batas pemulihan
+8,9°–15,1° pada rentang itu. Firmware berhasil dibangun dengan penggunaan
+**RAM 15,1 %** dan **flash 25,1 %**.
 
 ## 2. Latar belakang dan tujuan
 
@@ -103,7 +105,7 @@ sapu di telapak tangan. Masalah ini menuntut tiga hal sekaligus:
 |---|---:|---:|---:|---|
 | `imu` | 1 | 6 | 500 Hz | baca I2C *burst* 14 byte, filter komplementer, publikasi sudut & laju |
 | `control` | 0 | 20 | 250 Hz | PID sudut, redaman yaw, *slew limit*, PWM ke DRV8833 |
-| `loop()` | 1 | 1 | 25 Hz + web | konsol serial, telemetri, HTTP server, Wi-Fi AP |
+| `loop()` | 1 | 1 | 25 Hz + web | konsol serial, telemetri, HTTP server, Wi-Fi AP, klien Blynk |
 
 ESP32-S3 hanya memiliki **core 0 dan core 1**. Arduino menjalankan
 `setup()`/`loop()` di core 1, sehingga permintaan "core 2 untuk output"
@@ -135,6 +137,7 @@ yang bersaing dengan jaringan — dan tidak pernah berbagi core dengan tugas IMU
 | Percobaan *arm* saat miring/bergerak | ditolak, alasan dicetak |
 | Permintaan PWM berubah mendadak | dibatasi 8 unit/detik (melindungi gearbox) |
 | Tidak ada perintah remote 400 ms | *lean* dan *yaw* kembali ke nol |
+| Link Blynk putus / perintah kedaluwarsa | *lean* dan *yaw* kembali ke nol |
 
 Motor selalu dalam keadaan *coast* saat boot.
 
@@ -364,7 +367,7 @@ pitch:1.23,rate:-2.1,sp:0.00,out:0.043,L:0.03,R:0.05,jitter:84,hz:249.8
 | Metrik | Nilai |
 |---|---|
 | RAM | 49.580 byte / 327.680 byte (**15,1 %**) |
-| Flash | 837.277 byte / 3.342.336 byte (**25,1 %**) |
+| Flash | 837.461 byte / 3.342.336 byte (**25,1 %**) |
 | Waktu build bersih | ± 43 detik |
 | Target | `esp32-s3-devkitc-1`, Arduino framework, platform `espressif32 @ 6.13.0` |
 
@@ -494,8 +497,11 @@ FP-Embed-SelfBalancingRobot-Kelompok07/
 │   ├── cmd.cpp               # parser perintah serial/web
 │   ├── logq.cpp              # ring buffer log non-blocking
 │   ├── telemetry.cpp         # konsol & stream plotter
-│   └── webui.cpp             # Wi-Fi AP + HTTP API
+│   ├── webui.cpp             # Wi-Fi AP + HTTP API
+│   └── blynkcloud.cpp        # klien Blynk (opsional, BLYNK_ENABLED)
 ├── include/                 # header + konfigurasi pin/gain
+│   ├── blynkcloud.h
+│   └── blynk_secrets.h.example   # template kredensial (yang asli di-ignore)
 ├── test/                    # alat kalibrasi & pengujian terpisah
 │   ├── imu_offset_check/     # cek offset IMU
 │   ├── motor_pwm_test/       # tes PWM motor
@@ -553,7 +559,71 @@ Fitur dashboard:
 * slider `Kp`, `Ki`, `Kd`, dan *setpoint* yang langsung berlaku;
 * halaman `/drive` untuk kendali dari ponsel (stik atau WASD).
 
-### 10.3 HTTP API
+### 10.3 Kendali jarak jauh via Blynk (opsional)
+
+"blink" pada brief diimplementasikan sebagai **Blynk Cloud**. Prinsipnya
+satu kalimat: **Blynk hanya mengirim *setpoint***. Aplikasi menulis sudut
+*lean* dan laju *yaw*, lalu PID 250 Hz yang sama dengan dashboard lokal
+menyeimbangkan robot. Tidak ada angka dari internet yang langsung menyentuh
+motor, dan robot **tetap bisa berdiri sendiri tanpa internet**.
+
+Modul ini dimatikan saat build (`BLYNK_ENABLED 0`), jadi build bawaan tidak
+butuh akun, token, maupun file rahasia. Untuk mengaktifkan:
+
+1. Buat *template* di [console.blynk.io](https://console.blynk.io), tambahkan
+   perangkat, lalu salin **Auth Token**-nya.
+2. Salin `include/blynk_secrets.h.example` menjadi `include/blynk_secrets.h`,
+   isi template ID/nama, token, serta SSID/password Wi-Fi **2,4 GHz**
+   (ESP32-S3 tidak bisa 5 GHz).
+3. Ubah `#define BLYNK_ENABLED 0` menjadi `1` di `include/config.h`.
+4. `pio run -t upload`.
+
+File `include/blynk_secrets.h` sudah masuk `.gitignore` — token adalah
+"password" robot dan tidak boleh ikut ter-*commit*.
+`platformio.ini` sudah menarik `blynkkk/Blynk @ ^1.4.0`; dengan flag 0
+library tersebut tidak ikut dikompilasi (RAM tetap 15,1 %).
+
+Datastream yang harus dibuat di konsol Blynk:
+
+| Pin | Tipe | Nama | Arah | Nilai |
+|---|---|---|---|---|
+| `V0` | double | Lean | app → robot | −6 … +6 ° |
+| `V1` | double | Yaw | app → robot | −140 … +140 °/s |
+| `V2` | integer | Arm | app → robot | 0 = *disarm*, 1 = *arm* |
+| `V3` | double | Pitch | robot → app | derajat |
+| `V4` | double | Rate | robot → app | °/s |
+| `V5` | double | Duty | robot → app | −1 … +1 |
+| `V6` | string | Mode | robot → app | `ARMED`, `DISARMED`, … |
+
+Susunan widget yang disarankan: **Joystick** untuk `V0`/`V1` (sumbu Y =
+*lean*, sumbu X = *yaw*), **Switch** untuk `V2`, dan empat **Value Display**
+untuk telemetri. Joystick mengirim nilai terus-menerus selama disentuh,
+sehingga cocok dengan *dead-man timer*. Pastikan min/max datastream di
+konsol sama dengan tabel di atas — joystick menskalakan posisinya ke rentang
+itu, bukan mengirim −1…1.
+
+Keamanan yang berlaku:
+
+* Nilai `V0`/`V1` hanya di-*replay* selama **1,2 detik** sejak update
+  terakhir. Setelah itu `RC_TIMEOUT_MS` 400 ms membuat *lean* dan *yaw*
+  meluruh ke nol — robot berhenti mendorong, bukan terus menikung.
+* Switch `V2` memanggil `shared::requestArm()`, jadi aturan *arm* yang sama
+  berlaku: hanya boleh saat kemiringan < 10° dan laju < 60 °/s.
+* Firmware **tidak** memanggil `syncVirtual(V0/V1/V2)` saat konek. Kalau
+  dipanggil, nilai terakhir yang tersimpan di cloud akan diputar ulang dan
+  bisa mem-*arm* robot saat boot. Yang dikirim balik hanya status *arm*
+  yang sebenarnya.
+* Wi-Fi memakai `WIFI_AP_STA`: AP dashboard tetap hidup di `192.168.4.1`
+  walaupun router/internet mati. Jika `WEB_ENABLED 0`, Blynk tetap jalan
+  tetapi AP lokal tidak dibuat.
+
+Telemetri dikirim 2 Hz ke empat pin (8 tulis/detik, di bawah batas
+`BLYNK_MSG_LIMIT` 15/detik). Latensi perintah internet biasanya
+100–500 ms; itu sebabnya Blynk hanya untuk *setpoint* dan tidak pernah
+untuk loop keseimbangan. Dengan flag aktif, build menjadi **RAM 15,3 %**
+dan **flash 25,5 %**.
+
+### 10.4 HTTP API
 
 | Endpoint | Fungsi |
 |---|---|
@@ -569,7 +639,7 @@ curl "http://192.168.4.1/api/cmd?c=a"
 curl "http://192.168.4.1/api/drive?l=2.5&y=0"
 ```
 
-### 10.4 Perintah konsol
+### 10.5 Perintah konsol
 
 | Perintah | Aksi |
 |---|---|
@@ -583,7 +653,7 @@ curl "http://192.168.4.1/api/drive?l=2.5&y=0"
 | `x` | matikan Wi-Fi (robot tetap berjalan) |
 | `?` | bantuan |
 
-### 10.5 Regenerasi aset dan simulasi
+### 10.6 Regenerasi aset dan simulasi
 
 ```bash
 python tools/make_assets.py     # diagram blok, skema, serial plotter
@@ -609,6 +679,9 @@ python cad/generate.py          # STL + preview chassis
    kecepatan tetap.
 5. Alat uji terpisah (`test/`) dan dashboard web mempermudah kalibrasi
    tanpa memerlukan laptop di lantai.
+6. Kendali jarak jauh tersedia dalam dua jalur: dashboard AP lokal
+   (latensi ~10 ms) dan Blynk Cloud (opsional, latensi 100–500 ms). Keduanya
+   hanya menulis *setpoint*; loop keseimbangan tetap 100 % lokal.
 
 ### Saran pengembangan
 
@@ -619,6 +692,8 @@ python cad/generate.py          # STL + preview chassis
 * Tambahkan fuse dan proteksi *reverse polarity* pada jalur baterai.
 * Gunakan IMU yang lebih baik (mis. ICM-42688) bila *drift* yaw masih terlalu
   besar untuk kebutuhan misi.
+* Jika Blynk dipakai untuk misi nyata, tambahkan *mode* terpisah yang hanya
+  mengizinkan *arm* dari tombol fisik, bukan dari internet.
 
 ## 12. Referensi
 
@@ -648,3 +723,4 @@ python cad/generate.py          # STL + preview chassis
 | Peta stabilitas | `assets/peta_stabilitas.png` |
 | Render chassis | `assets/chassis_iso.png` |
 | Foto robot | *`assets/foto_robot.jpg` — diisi setelah pengujian* |
+

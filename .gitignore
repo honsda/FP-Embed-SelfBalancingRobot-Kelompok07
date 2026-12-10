@@ -11,3 +11,6 @@ __pycache__/
 # sim artefacts
 sim/out/
 sim/__pycache__/
+
+# Blynk device credentials - never commit the auth token
+include/blynk_secrets.h
