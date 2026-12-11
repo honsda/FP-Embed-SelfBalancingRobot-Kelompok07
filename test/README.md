@@ -37,7 +37,7 @@ Yang dilakukan:
    Plotter:
 
 ```
-pitchY:0.42,pitchX:-0.31,gx:0.02,gy:0.01,gz:-0.03
+pitch:0.42,roll:-0.31,gx:0.02,gy:0.01,gz:-0.03
 ```
 
 Cara pakai:
@@ -45,9 +45,14 @@ Cara pakai:
 1. Letakkan robot rata di meja, jangan dipegang.
 2. Upload, buka Serial Monitor 115200.
 3. Tunggu sampai muncul `STILL — bias valid`.
-4. Miringkan robot **ke depan**: `pitchY` harus **positif**. Kalau negatif,
-   set `IMU_PITCH_SIGN = -1.0f`. Kalau hampir tidak berubah, modul terpasang
-   berputar 90° (lihat `IMU_BALANCE_AXIS_Y`).
+4. Miringkan robot **ke depan** dan perhatikan sumbu mana yang bergerak.
+   Pada frame terpasang di proyek ini, poros roda sejajar chip **Y**,
+   sehingga `pitch` (dari `atan2(-ax, az)`) terbaca **negatif** saat
+   miring ke depan. Itu benar. Jangan mengubah `IMU_PITCH_SIGN` hanya
+   untuk membuat tandanya positif — konstanta itu juga membalik laju
+   giroskop dan arah kendali. Jalankan `python check_axes.py` di root
+   proyek untuk memastikan sumbu sudut dan sumbu laju cocok; kalau modul
+   terpasang berputar 90°, ubah `IMU_BALANCE_AXIS_Y`.
 5. Tekan `c` untuk mengukur ulang kapan saja.
 
 Bias yang dicetak hanya untuk verifikasi. Firmware utama tetap mengukur

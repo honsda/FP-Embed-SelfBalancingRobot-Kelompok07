@@ -14,9 +14,13 @@
     sp:      0.0,
     lean:    0.0,
     yaw:     0.0,
-    kp:      0.30,
-    ki:      1.20,
-    kd:      0.006,
+    kp:      0.120,
+    ki:      0.030,
+    kd:      0.012,
+    kick:    0.045,
+    slew:    25,
+    ftau:    0.35,
+    iLimit:  0.05,
     loops:   91234,
     faults:  0,
     seq:     88000,
@@ -59,6 +63,11 @@
     var key = c.charAt(0).toLowerCase();
     var arg = parseFloat(c.slice(1).replace(/[=: ]/g, ''));
 
+    if (c.charAt(0) === 'S') {
+      return 'saved: trim=' + SIM.sp.toFixed(2) + ' kp=' + SIM.kp.toFixed(3) +
+             ' ki=' + SIM.ki.toFixed(3) + ' kd=' + SIM.kd.toFixed(4) + '\n';
+    }
+
     switch (key) {
       case 'a':
         if (Math.abs(SIM.pitch - SIM.sp) > 10) {
@@ -87,6 +96,18 @@
       case 'k':
         SIM.kd = arg;
         return 'gains kd=' + arg.toFixed(4) + '\n';
+      case 'j':
+        SIM.kick = arg;
+        return 'kick = ' + arg.toFixed(3) + ' duty\n';
+      case 'w':
+        SIM.slew = arg;
+        return 'slew = ' + arg.toFixed(1) + ' duty/s\n';
+      case 'f':
+        SIM.ftau = arg;
+        return 'filter tau = ' + arg.toFixed(2) + ' s\n';
+      case 'n':
+        SIM.iLimit = arg;
+        return 'i_limit = ' + arg.toFixed(3) + '\n';
       case 's':
         return '# mode=' + SIM.mode + ' pitch=' + SIM.pitch.toFixed(2) +
                ' loops=' + SIM.loops + ' jitter=' + SIM.jitter + ' us\n';
@@ -116,6 +137,7 @@
       return reply(JSON.stringify({
         mode:   SIM.mode,
         pitch:  +SIM.pitch.toFixed(2),
+        acc:    +(SIM.pitch + 0.15 * Math.sin(SIM.t * 0.4)).toFixed(2),
         rate:   +SIM.rate.toFixed(1),
         sp:     +(SIM.sp + SIM.lean).toFixed(2),
         out:    +out.toFixed(3),
@@ -124,6 +146,10 @@
         kp:     SIM.kp,
         ki:     SIM.ki,
         kd:     SIM.kd,
+        kick:   SIM.kick,
+        slew:   SIM.slew,
+        ftau:   SIM.ftau,
+        i_limit: SIM.iLimit,
         loops:  SIM.loops,
         faults: SIM.faults,
         seq:    SIM.seq,

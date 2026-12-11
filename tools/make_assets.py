@@ -4,8 +4,10 @@ Serial Plotter capture).
 
     python tools/make_assets.py
 
-Only matplotlib + numpy are required; the Serial Plotter figure also imports
-the plant model in sim/ so the traces match include/pid.h exactly.
+Only matplotlib + numpy are required; the Serial Plotter figure imports the
+plant model in sim/ and feeds it the current include/config.h gains. The
+sim's sensor model is still the old axis convention, so that figure is an
+illustration, not a validation of the robot's tuning.
 """
 
 import math
@@ -74,9 +76,10 @@ def arrow(ax, x1, y1, x2, y2, text=None, fs=7.2, color="#37474f",
                           alpha=0.85))
 
 
-def wire(ax, pts, color="#37474f", lw=1.2, z=2):
+def wire(ax, pts, color="#37474f", lw=1.2, z=2, ls="-"):
     ax.plot([p[0] for p in pts], [p[1] for p in pts],
-            color=color, lw=lw, zorder=z, solid_capstyle="round")
+            color=color, lw=lw, zorder=z, solid_capstyle="round",
+            linestyle=ls)
 
 
 # ---------------------------------------------------------------------------
@@ -116,17 +119,20 @@ def block_diagram():
     ax.text(8.55, 6.92, "240 MHz · 320 KB RAM · 8 MB flash",
             ha="center", va="center", fontsize=7.2, color="#173d66", zorder=4)
 
-    box(ax, 6.75, 5.95, 3.60, 0.80,
-        "Core 1 — imu task (prio 6, 500 Hz)\nI2C burst + complementary filter",
-        fc=GREEN, ec=GREEN_E, fs=7.8)
+    box(ax, 6.75, 5.90, 3.60, 0.90,
+        "Core 1 — imu task (prio 6)\n500 Hz target · ≈376 Hz polling\nI2C burst + complementary filter",
+        fc=GREEN, ec=GREEN_E, fs=7.4)
     box(ax, 6.75, 4.75, 3.60, 0.80,
         "Core 0 — control task (prio 20, 250 Hz)\nPID sudut + redaman yaw → PWM",
         fc=GREEN, ec=GREEN_E, fs=7.8)
     box(ax, 6.75, 2.15, 3.60, 1.55,
         "loop() / housekeeping (prio 1, 25 Hz)\ntelemetri serial · web server · Wi-Fi AP\n"
-        "snapshot antar-core (mutex/atomic)",
+        "NVS + LittleFS · snapshot antar-core",
         fc=GREY, ec=GREY_E, fs=7.8)
-    arrow(ax, 8.55, 5.95, 8.55, 5.55, "pitch, rate", fs=7.2)
+    box(ax, 6.75, 1.57, 3.60, 0.42,
+        "NVS: trim + gain   ·   LittleFS: trace.csv",
+        fc=GREY, ec=GREY_E, fs=6.8)
+    arrow(ax, 8.55, 5.90, 8.55, 5.55, "pitch, rate", fs=7.2)
     ax.annotate("", xy=(8.55, 3.72), xytext=(8.55, 4.73),
                 arrowprops=dict(arrowstyle="<|-|>", lw=1.0,
                                 color="#546e7a", mutation_scale=9))
@@ -135,9 +141,12 @@ def block_diagram():
 
     # --- links ------------------------------------------------------------
     arrow(ax, 6.05, 6.45, 6.55, 6.45, "I2C", fs=6.9, tx=6.30, ty=6.60)
-    arrow(ax, 6.05, 6.05, 6.55, 6.05, "INT", fs=6.9, tx=6.30, ty=5.88)
-    ax.text(4.75, 5.38, "SDA GPIO8 · SCL GPIO9 · INT GPIO10",
-            fontsize=6.6, color="#7f1d1d", ha="center", va="center")
+    arrow(ax, 6.05, 6.05, 6.55, 6.05, "INT (ops.)", fs=6.5, tx=6.30, ty=5.86,
+          ls="--", color="#78909c")
+    ax.text(4.75, 5.38, "SDA GPIO8 · SCL GPIO9 · INT GPIO10 (opsional)",
+            fontsize=6.4, color="#7f1d1d", ha="center", va="center")
+    ax.text(4.75, 5.18, "tanpa INT: polling ≈376 Hz",
+            fontsize=6.4, color="#546e7a", ha="center", va="center")
 
     wire(ax, [(2.95, 4.35), (6.15, 4.35), (6.15, 1.70), (6.55, 1.70)])
     ax.annotate("", xy=(6.55, 1.70), xytext=(6.40, 1.70),
@@ -211,7 +220,7 @@ def wiring_diagram():
 
     left_pins = [
         ("3V3", 6.90), ("GND", 6.50), ("SDA  GPIO8", 6.10),
-        ("SCL  GPIO9", 5.70), ("INT  GPIO10", 5.30),
+        ("SCL  GPIO9", 5.70), ("INT  GPIO10 (ops.)", 5.30),
         ("AIN1  GPIO4", 4.60), ("AIN2  GPIO5", 4.20),
         ("BIN1  GPIO6", 3.80), ("BIN2  GPIO7", 3.40),
         ("5V", 2.30), ("GND", 1.90),
@@ -234,17 +243,19 @@ def wiring_diagram():
     ax.text(1.82, 4.12, "AD0 → GND (alamat 0x68)", ha="center", va="top",
             fontsize=6.6, color="#7f1d1d")
 
-    # MPU wires: nested L routes into the ESP left edge
+    # MPU wires: nested L routes into the ESP left edge. The INT link is
+    # dashed because this build leaves it unconnected (IMU_USE_INT 0).
     mpu_wires = [
         (6.45, 6.90, 3.72), (6.05, 6.50, 3.86),
         (5.65, 6.10, 4.00), (5.25, 5.70, 4.14),
-        (4.75, 5.30, 4.28),
     ]
     for y_from, y_to, xmid in mpu_wires:
         wire(ax, [(3.50, y_from), (xmid, y_from), (xmid, y_to), (5.05, y_to)],
              color="#b03a2e", lw=1.15)
-    ax.text(4.30, 7.18, "I2C 400 kHz + INT", fontsize=7.0, color="#b03a2e",
-            ha="center", va="center")
+    wire(ax, [(3.50, 4.75), (4.28, 4.75), (4.28, 5.30), (5.05, 5.30)],
+         color="#78909c", lw=1.05, ls="--")
+    ax.text(4.30, 7.18, "I2C 400 kHz · INT opsional (tidak dipakai)",
+            fontsize=6.8, color="#b03a2e", ha="center", va="center")
 
     # --- DRV8833 ----------------------------------------------------------
     box(ax, 10.10, 2.60, 2.55, 3.30, "", fc=BLUE, ec=BLUE_E, lw=1.6)
@@ -323,9 +334,10 @@ def wiring_diagram():
     ax.text(0.55, 3.60,
             "Urutan bring-up:\n"
             "1. kalibrasi buck (tanpa beban)\n"
-            "2. cek WHO_AM_I = 0x68\n"
-            "3. tilt test di dashboard\n"
-            "4. arm dengan roda diangkat\n"
+            "2. cek WHO_AM_I = 0x68/0x70/0x71/0x73\n"
+            "3. check_axes.py + tilt test\n"
+            "   (miring depan = pitch negatif)\n"
+            "4. tekan 'a' dengan roda diangkat\n"
             "5. baru taruh di lantai",
             fontsize=6.8, va="top", ha="left", color="#37474f",
             bbox=dict(boxstyle="round,pad=0.45", fc="#e8f5e9",
@@ -344,7 +356,12 @@ def serial_plotter():
     from tune import make_plant                          # noqa: E402
 
     p = make_plant(mass=1, cg=1, torque=1, speed=1)
-    fw = Firmware(kp=0.090, ki=0.150, kd=0.0060, i_limit=0.15,
+    # Same gains / drive model as include/config.h. The sim's sensor model is
+    # still the old axis convention, so this is an illustration, not a
+    # validation of the robot's tuning.
+    fw = Firmware(kp=0.120, ki=0.030, kd=0.012, i_limit=0.05,
+                  motor_deadband=0.008, motor_kick=0.045,
+                  motor_slew_per_s=25.0, lpf_tau=0.35,
                   gyro_bias_dps=0.3)
     s = Sim(p, fw, seed=5)
     s.th = math.radians(8.0)
@@ -380,8 +397,9 @@ def serial_plotter():
     ax2.grid(alpha=0.35)
     fig.text(0.012, 0.015,
              "format baris:  pitch:1.23,rate:-2.1,sp:0.00,out:0.043,L:0.03,R:0.05,jitter:84,hz:249.8\n"
-             "data: model tanaman V3.6 di sim/ (identik dengan include/pid.h); "
-             "ganti dengan tangkapan Serial Plotter asli saat pengujian.",
+             "ilustrasi: model tanaman sim/ dengan gain firmware "
+             "(0.120/0.030/0.012); model sensor lama - ganti dengan "
+             "tangkapan Serial Plotter asli saat pengujian.",
              fontsize=7.0, color="#546e7a", va="bottom")
     fig.tight_layout(rect=(0, 0.06, 1, 1))
     fig.savefig(os.path.join(OUT, "serial_plotter.png"),

@@ -16,11 +16,13 @@
  *        - gyro spread (max-min) in deg/s  -> must stay under ~4,
  *        - accelerometer average in g and the tilt it implies,
  *        - noise (standard deviation) per axis.
- *   3. A Serial Plotter stream: pitchY, pitchX, gx, gy, gz.
+ *   3. A Serial Plotter stream: pitch, roll, gx, gy, gz.
  *
  * Use it before the first arm: put the robot level on the bench, open the
- * Serial Plotter at 115200, and check that tilting the robot FORWARD makes
- * pitchY positive (that is IMU_BALANCE_AXIS_Y = 1).
+ * Serial Plotter at 115200. With the shipped mount (IMU_BALANCE_AXIS_Y = 1,
+ * axle along chip Y) tilting the robot FORWARD makes `pitch` go NEGATIVE and
+ * the rate on `gy` go negative too. That is correct: the firmware uses
+ * `pitch = atan2(-ax, az)` and rate `gy`.
  */
 
 #include <Arduino.h>
@@ -102,9 +104,13 @@ static bool configure() {
     Serial.println("[i2c] tidak ada jawaban dari 0x68 — cek SDA/SCL/3V3/GND");
     return false;
   }
+  /* 0x68 = MPU6050; 0x70/0x71/0x73 are MPU6500/MPU9250/MPU9255 parts with a
+   * compatible register map (the board used for this project reads 0x70). */
+  const bool known = (who == 0x68 || who == 0x70 || who == 0x71 ||
+                      who == 0x73);
   Serial.printf("[i2c] WHO_AM_I = 0x%02X %s\n", who,
-                who == 0x68 ? "(OK)" : "(BUKAN 0x68!)");
-  return who == 0x68;
+                known ? "(OK)" : "(tidak dikenal!)");
+  return known;
 }
 
 static void calibrate() {
@@ -177,10 +183,10 @@ static void calibrate() {
                   var > 0 ? sqrtf(var) : 0.0f);
   }
 
-  const float pitchY = atan2f(ayg, azg) * RAD_TO_DEG;   // IMU_BALANCE_AXIS_Y
-  const float pitchX = atan2f(-axg, sqrtf(ayg * ayg + azg * azg)) * RAD_TO_DEG;
-  Serial.printf("\n[sudut] pitch sumbu Y = %+.2f deg  (dipakai firmware)\n", pitchY);
-  Serial.printf("[sudut] pitch sumbu X = %+.2f deg  (mount lama)\n", pitchX);
+  const float pitch = atan2f(-axg, azg) * RAD_TO_DEG;   // sumbu roda (IMU_BALANCE_AXIS_Y)
+  const float roll  = atan2f(ayg, azg) * RAD_TO_DEG;    // rotasi tentang X (mount lama)
+  Serial.printf("\n[sudut] pitch sumbu Y = %+.2f deg  (dipakai firmware)\n", pitch);
+  Serial.printf("[sudut] roll  sumbu X = %+.2f deg  (mount lama)\n", roll);
   Serial.println("Kalau angka ini bukan ~0, miringkan/ratakan dudukan IMU dulu.");
   Serial.println("Bias di atas hanya untuk verifikasi — firmware mengukur ulang");
   Serial.println("sendiri saat boot / perintah `c`.\n");
@@ -196,7 +202,7 @@ void setup() {
   Wire.setTimeOut(50);
 
   if (configure()) calibrate();
-  Serial.println("Stream Serial Plotter: pitchY, pitchX, gx, gy, gz");
+  Serial.println("Stream Serial Plotter: pitch, roll, gx, gy, gz");
   Serial.println("Perintah: c = kalibrasi ulang, h = bantuan");
 }
 
@@ -232,12 +238,12 @@ void loop() {
   const float gy = r.gy / GYRO_LSB_PER_DPS - s_bias[1];
   const float gz = r.gz / GYRO_LSB_PER_DPS - s_bias[2];
 
-  const float pitchY = atan2f(ay, az) * RAD_TO_DEG;
-  const float pitchX = atan2f(-ax, sqrtf(ay * ay + az * az)) * RAD_TO_DEG;
+  const float pitch = atan2f(-ax, az) * RAD_TO_DEG;
+  const float roll  = atan2f(ay, az) * RAD_TO_DEG;
 
   if (millis() - lastPrint >= 50) {     // 20 Hz is plenty for a plotter
     lastPrint = millis();
-    Serial.printf("pitchY:%.2f,pitchX:%.2f,gx:%.2f,gy:%.2f,gz:%.2f\n",
-                  pitchY, pitchX, gx, gy, gz);
+    Serial.printf("pitch:%.2f,roll:%.2f,gx:%.2f,gy:%.2f,gz:%.2f\n",
+                  pitch, roll, gx, gy, gz);
   }
 }

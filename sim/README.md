@@ -1,9 +1,16 @@
 # sim/ — plant model and gain calibration
 
 Offline model of the BalanceBot V3.6, built from
-[`docs/Spesifikasi_Mekanik_BalanceBot_V3_6.pdf`](../docs/Spesifikasi_Mekanik_BalanceBot_V3_6.pdf),
-plus the calibration that produced the gains in `include/config.h`.
+[`docs/Spesifikasi_Mekanik_BalanceBot_V3_6.pdf`](../docs/Spesifikasi_Mekanik_BalanceBot_V3_6.pdf).
 Python 3 + numpy/matplotlib; no hardware, no PlatformIO.
+
+> **This model is not in sync with the shipped firmware.**
+> `include/config.h` now uses `Kp/Ki/Kd = 0.120/0.030/0.012`,
+> `I_LIMIT 0.05`, `atan2(-ax, az)` on the measured Y-axis frame, the
+> integrator band/leak gate, and `deadband/kick/slew = 0.008/0.045/25`.
+> The numbers below describe the older 0.090/0.150/0.0060 calibration and
+> the old `atan2(ay, az)` sensor model. Use them as history and as a
+> teaching aid, not as a prediction of the current robot.
 
 ```bash
 python sim/verify.py    # model == include/pid.h ?  (needs g++)
@@ -58,7 +65,8 @@ and DRV8833 sit on 8 mm risers on the base plate (+3 mm), the ESP32 on
 
 `Kp_min = A / (B · F_max)` is the gain at which the loop is exactly
 neutrally stable — the robot "balances" at any angle forever. Below it the
-pendulum wins; practically you want 3–5× that, which is where 0.09 sits.
+pendulum wins; practically you want 3–5× that, which is where the
+historical 0.09 sat. The shipped robot uses 0.120 after hand tuning.
 
 The one number the PDF does not give is the battery mass; 64 × 16.5 × 13 mm
 of LiPo is a ~35 g pack, and that is what is used. `python sim/run.py`
@@ -90,8 +98,9 @@ Two things worth knowing:
 
 * **Ki is not optional.** With `Ki = 0` the simulation falls even with good
   P and D gains, because a residual gyro bias or a CG offset leaves a
-  standing angle error that nothing else removes. `Ki` between 0.1 and 0.6
-  is fine; above ~1.2 the loop starts to hunt.
+  standing angle error that nothing else removes. In this old model `Ki`
+  between 0.1 and 0.6 is fine; above ~1.2 the loop starts to hunt. The
+  shipped robot uses a much smaller 0.030 plus an integrator gate.
 * **Drift is inherent.** With no encoders there is no velocity feedback, so
   after a disturbance the robot rolls to a new spot instead of returning.
   The integral trims the *angle*, not the position. `sim/run.py` plots this

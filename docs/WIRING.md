@@ -42,36 +42,51 @@ and no load** — a buck that powers up at 12 V will kill the S3 instantly.
 | SDA | GPIO 8 |
 | SCL | GPIO 9 |
 | AD0 | GND (address 0x68) |
-| INT | GPIO 10 — **recommended**, see below |
+| INT | GPIO 10 — **optional**, not wired on this build |
 
 ### About the INT pin
 
-Your plan leaves INT unconnected. That works, but it changes the timing:
-without INT the IMU task cannot be clocked by the sensor, so it falls back
-to polling at one-sample-period intervals. Measured on the actual board
-(MPU6500-compatible, `WHO_AM_I 0x70`, no INT wire) that is **~370 Hz**,
-enough for the 250 Hz control loop; `irq_misses` simply counts the polls.
-The loop is no longer locked to the sensor's own 500 Hz, which shows up as
-a little extra jitter in the pitch estimate.
+This build has no INT wire: the GY-521 header does not break it out, and
+`config.h` sets `IMU_USE_INT 0`. The IMU task then paces itself on a timer
+and reads the sensor once per sample period. Measured on the actual board
+(MPU6500-compatible, `WHO_AM_I 0x70`, no INT wire) that is **≈376 Hz**,
+comfortably above the 250 Hz control loop. The estimate is not locked to
+the sensor's own 500 Hz clock, which shows up as slightly more timestamp
+jitter, but the loop does not care.
 
-Wiring one jumper — **MPU6050 INT → GPIO 10** — is a two-minute fix and
-restores the interrupt-driven design the firmware is built around. The
-firmware now prints a warning at boot (`no INT pulse seen → polling`) so
-you can tell which mode you are in without guessing.
+Wiring one jumper — **MPU6050 INT → GPIO 10** — and setting
+`IMU_USE_INT 1` gives sensor-clocked sampling instead. Do not set the flag
+to 1 with the wire absent: GPIO 10 floats, picks up noise, fires spurious
+interrupts, and the task can read the same sample twice. The firmware
+prints which mode it is in at boot.
 
 ### Mounting orientation — this matters more than the wiring
 
-The V3.6 chassis datum is *X along the wheel axle, Y front-back, Z
-vertical*, so the robot balances about **Y**. Mount the MPU6050 flat, with
-its Y axis pointing the same way the robot drives, and keep
-`IMU_BALANCE_AXIS_Y 1` in `config.h`.
+The mechanical drawing says the axle is along *X*, but the **measured**
+frame is different: `check_axes.py` showed that tilting the robot forward
+swings the accelerometer's **X** axis (`ax +0.49 g`, `ay` flat) and rings
+the gyro's **Y** axis. So the wheel axle is parallel to **chip Y**, gravity
+swings in the chip X–Z plane, and the firmware uses:
 
-Check it in ten seconds, before you ever arm it: power up, open the
-dashboard, tilt the robot **forward**. `pitch` must go **positive** and
-`rate` must follow the same sign. If `pitch` goes negative, set
-`IMU_PITCH_SIGN` to `-1.0f`. If `pitch` barely moves while the robot
-clearly tilts, the module is rotated 90° and you are reading the roll
-axis — either rotate the board or set `IMU_BALANCE_AXIS_Y 0`.
+```text
+pitch = atan2(-ax, az)     rate = gy
+```
+
+Keep `IMU_BALANCE_AXIS_Y 1` for this frame. Mount the MPU6050 flat; the
+label on the silkscreen is less important than the axes you measure.
+
+Check it before you ever arm it: power up, run `python check_axes.py`, and
+tilt the robot forward, backward, then sideways when prompted. It prints
+which accelerometer axis moves and which gyro axis rings, and compares
+that with `IMU_BALANCE_AXIS_Y`. They must agree.
+
+On this frame a forward tilt reads **negative** pitch. That is a label,
+not a bug: `z` latches the setpoint to whatever pitch currently reads, so
+trim works with either sign. **Do not** set `IMU_PITCH_SIGN = -1.0f` to
+make it positive — that constant also multiplies the gyro rate, reversing
+the control direction, and the robot drives away from the fall. If pitch
+barely moves while the robot clearly tilts, the module is rotated 90°;
+change `IMU_BALANCE_AXIS_Y` instead of the sign.
 
 Getting this wrong is not a tuning problem: the controller drives the
 wheels *away* from the fall and the robot is on the floor in ~0.2 s.
@@ -204,7 +219,7 @@ the yellow gearbox is usually 1:48).
 | 1 | battery sense (ADC1_CH0) — **not wired** | yes |
 | 4–7 | motor PWM → DRV8833 AIN1/2, BIN1/2 | yes |
 | 8–9 | I2C → MPU6050 SDA/SCL | yes |
-| 10 | IMU INT (recommended) | yes |
+| 10 | IMU INT (optional; `IMU_USE_INT 0` on this build) | yes |
 | 11–14 | encoders (spare) | yes |
 | 48 | onboard LED | yes |
 
@@ -215,9 +230,15 @@ Avoided on purpose: 0/3/45/46 (strapping), 19/20 (native USB), 26–37
 
 1. Set both bucks with no load; verify 5.0 V and 6.0 V on a meter.
 2. Power only the ESP32 (Buck A). Confirm it boots and the serial log shows
-   the MPU6050's `WHO_AM_I=0x68`.
-3. With motors still disconnected, watch `pitch` on the dashboard and tilt
-   the board by hand: it should track smoothly and settle near 0.
+   an accepted `WHO_AM_I`: `0x68` (MPU6050) or `0x70`/`0x71`/`0x73`
+   (MPU6500/9250-compatible). The test board reads `0x70`.
+3. With motors still disconnected, run `python check_axes.py` once, then
+   watch `pitch` on the dashboard and tilt the board by hand: it should
+   track smoothly and settle near 0. A forward tilt reads negative on this
+   frame — that is correct.
 4. Connect Buck B and the motors **with the robot propped up** (wheels off
-   the ground). Arm it and confirm both wheels respond to a small tilt.
-5. Only then put it on the floor, hold it upright, and arm it.
+   the ground). Send `a` and confirm both wheels respond to a small tilt.
+   `m0.3` also checks direction without closing the loop.
+5. Only then put it on the floor, hold it upright, send `z` (zero the
+   setpoint), and send `a`. The shipped build does **not** auto-arm; set
+   `AUTO_ARM 1` / `AUTO_TRIM 1` in `config.h` if you want that behaviour.
