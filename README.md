@@ -458,7 +458,8 @@ Sambungkan PC ke AP `BalanceBot` (`balance123`), lalu:
 ```bash
 python observe_yaw.py --plot
 python observe_yaw.py --duration 30 --csv yaw_run.csv
-python observe_yaw.py --duration 20 --csv yaw_armed.csv --flightlog trace_armed.csv
+python observe_yaw.py --duration 20 --csv yaw_armed.csv --flightlog trace_armed.csv \
+                      --clear-log --hz 10
 python observe_yaw.py --flip          # balik tanda yaw saat DISARMED
 ```
 

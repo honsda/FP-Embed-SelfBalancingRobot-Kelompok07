@@ -21,9 +21,14 @@ USAGE
         python observe_yaw.py --plot
         python observe_yaw.py --csv yaw_run.csv
         python observe_yaw.py --duration 30 --plot --csv yaw_run.csv
-        python observe_yaw.py --duration 20 --csv yaw.csv --flightlog trace.csv
+        python observe_yaw.py --duration 20 --csv yaw.csv --flightlog trace.csv \\
+                               --clear-log --hz 10
         python observe_yaw.py --host balancebot.local
         python observe_yaw.py --cmd "g0.0012" --arm
+
+    The AP drops requests while the motors are loaded, so a live capture can
+    miss whole seconds. --clear-log + --flightlog gives one clean 100 Hz run
+    that does not depend on the link.
 
     Ctrl-C stops. Unless --no-disarm is given, the script sends `d` on exit so
     it does not leave the motors armed.
@@ -163,6 +168,9 @@ def main():
     ap.add_argument("--csv", metavar="FILE", help="write samples to CSV")
     ap.add_argument("--flightlog", metavar="FILE",
                     help="download the 100 Hz on-board recorder after stopping")
+    ap.add_argument("--clear-log", action="store_true",
+                    help="erase the on-board recorder before starting, so the "
+                         "download only contains this run")
     ap.add_argument("--plot", action="store_true",
                     help="live matplotlib plot (requires matplotlib)")
     ap.add_argument("--arm", action="store_true",
@@ -203,6 +211,12 @@ def main():
             print("cmd %-12s -> %s" % (raw, bot.cmd(raw).strip().replace("\n", " ")))
         except Exception as e:  # noqa: BLE001
             print("cmd %-12s -> FAILED: %s" % (raw, e))
+
+    if args.clear_log:
+        try:
+            print("cmd l0           -> " + bot.cmd("l0").strip().replace("\n", " "))
+        except Exception as e:  # noqa: BLE001
+            print("cmd l0           -> FAILED: %s" % e)
 
     if args.flip:
         try:
@@ -467,19 +481,26 @@ def main():
     elapsed = max(1e-6, time.monotonic() - t0)
     print("elapsed %.1fs  samples %d  link-fail %d  max-gap %.1fs  spin %.0f%%  "
           "sustained-yaw %.0f%%  one-wheel %.0f%%  saturated %.0f%%  lag %.0f%%  "
-          "max|yaw| %.0f dps  heading %+.0f deg (%.2f turns)" %
+          "max|yaw| %.0f dps  heading %+.0f deg (%.2f turns, %+.1f dps mean)" %
           (elapsed, samples, link_failures, max_gap,
            100.0 * spin_samples / max(1, samples),
            100.0 * yawd_samples / max(1, samples),
            100.0 * one_samples / max(1, samples),
            100.0 * sat_samples / max(1, samples),
            100.0 * lag_samples / max(1, samples), max_yaw, heading,
-           heading / 360.0))
+           heading / 360.0, heading / elapsed))
     if samples and spin_samples > samples * 0.2:
         print("verdict: the robot spent most of the run spinning. If it keeps "
               "turning the same way while `turn` stays pinned at a clamp, the "
               "differential is not opposing the rotation: disarm and run "
               "`--flip` (or swap the motor channel connectors), then repeat.")
+    elif samples and max_yaw < 100.0 and spin_samples < samples * 0.05:
+        print("verdict: yaw is bounded (max %.0f dps, no sustained bias) - the "
+              "differential is opposing the rotation." % max_yaw)
+    if max_gap > 1.0 or link_failures > 2:
+        print("note: the AP is dropping samples (max gap %.1fs, %d failures). "
+              "Poll slower with `--hz 5` and judge the run from "
+              "`--flightlog`, not the live table." % (max_gap, link_failures))
     return 0
 
 
