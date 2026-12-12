@@ -234,7 +234,17 @@ async function cmd(c){
   pollState();
 }
 
+/* One /api/state in flight at a time. The old bare setInterval(200) fired
+ * regardless: against this AP's ~500 ms round trip that kept two or three
+ * requests queued permanently, so the readout showed a value from several
+ * requests ago and the connection spent its life backed up. Self-
+ * rescheduling after each reply keeps the pace honest instead. */
+let pollBusy = false;
+let pollTimer = null;
+
 async function pollState(){
+  if (pollBusy || document.hidden) return;
+  pollBusy = true;
   try {
     const s = await (await fetch("/api/state", {cache: "no-store"})).json();
     const m = $("mode");
@@ -244,9 +254,13 @@ async function pollState(){
     if (s.rc === false) setLink(false);
   } catch (_) {
     setLink(false);
+  } finally {
+    pollBusy = false;
+    clearTimeout(pollTimer);
+    pollTimer = setTimeout(pollState, 200);
   }
 }
-setInterval(pollState, 200);
+pollState();
 
 /* A hidden tab stops sending, which trips the robot's dead-man timer. */
 document.addEventListener("visibilitychange", () => {

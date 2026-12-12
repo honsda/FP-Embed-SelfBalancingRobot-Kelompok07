@@ -69,24 +69,38 @@ the gyro's **Y** axis. So the wheel axle is parallel to **chip Y**, gravity
 swings in the chip X–Z plane, and the firmware uses:
 
 ```text
-pitch = atan2(-ax, az)     rate = gy
+pitch = atan2(+ax, az)     rate = gy
 ```
 
 Keep `IMU_BALANCE_AXIS_Y 1` for this frame. Mount the MPU6050 flat; the
 label on the silkscreen is less important than the axes you measure.
+
+The `+` matters, and not as a label. The complementary filter integrates the
+rate and only slowly trusts the accelerometer (~99 % gyro at `tau` 0.35), so
+the angle and the rate must describe the *same* direction. The roll pair in
+`axisTilt()` shows the rule: `atan2(+ay, az)` has derivative `+gx`, so it is
+paired with `+gx`. By symmetry pitch is `atan2(+ax, az)` paired with `+gy`.
+Using `atan2(-ax, az)` with `+gy` — an earlier version of this firmware —
+makes the filter settle on `-theta` while the accelerometer publishes
+`+theta`. The controller then gets a sign-flipped angle and the robot is
+uncontrollable, no matter what the gains are.
 
 Check it before you ever arm it: power up, run `python check_axes.py`, and
 tilt the robot forward, backward, then sideways when prompted. It prints
 which accelerometer axis moves and which gyro axis rings, and compares
 that with `IMU_BALANCE_AXIS_Y`. They must agree.
 
-On this frame a forward tilt reads **negative** pitch. That is a label,
-not a bug: `z` latches the setpoint to whatever pitch currently reads, so
-trim works with either sign. **Do not** set `IMU_PITCH_SIGN = -1.0f` to
-make it positive — that constant also multiplies the gyro rate, reversing
-the control direction, and the robot drives away from the fall. If pitch
-barely moves while the robot clearly tilts, the module is rotated 90°;
-change `IMU_BALANCE_AXIS_Y` instead of the sign.
+What must hold is that the angle and the rate point the **same** way. Which
+absolute sign that is depends on how the module is physically oriented, so
+`IMU_PITCH_SIGN` ships as a **runtime switch** (`y` / `y!`) rather than a
+constant to reason about. This build defaults to `-1.0f`, meaning a forward
+tilt reads **negative** pitch — that is the value the robot balanced with.
+
+Test it with the wheels off the ground: tilt the robot forward, then send
+`m0.3`. The wheels must drive **toward** the lean. If they drive away, the
+loop is inverted — send `y!`, then `z`, then `S`. If pitch barely moves while
+the robot clearly tilts, the module is rotated 90°; change
+`IMU_BALANCE_AXIS_Y` instead of the sign.
 
 Getting this wrong is not a tuning problem: the controller drives the
 wheels *away* from the fall and the robot is on the floor in ~0.2 s.

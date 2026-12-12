@@ -12,5 +12,18 @@ __pycache__/
 sim/out/
 sim/__pycache__/
 
+# Flight-log captures. These are recordings of ONE robot on ONE day - a few
+# hundred kB of sensor noise that says nothing about the code and would churn
+# the repository on every tuning session. Re-fetch with
+#   curl -o trace.csv "http://192.168.4.1/api/log"
+# or `pio device monitor` + `l`. Keep them local, or attach them to an issue.
+*.csv
+*.log
+flightdump.txt
+trace_*.txt
+
+# autotune.py writes one trace per tuning run; same reasoning as above.
+autotune_trace.csv
+
 # Blynk device credentials - never commit the auth token
 include/blynk_secrets.h

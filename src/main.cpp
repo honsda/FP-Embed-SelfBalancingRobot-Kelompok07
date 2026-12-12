@@ -6,30 +6,17 @@
 #include "flightlog.h"
 #include "imu.h"
 #include "logq.h"
+#include "persist.h"
 #include "state.h"
 #include "telemetry.h"
 #include "webui.h"
 
-/* =====================================================================
- *  BalanceBot - entry point.
- *
- *  Robotic real-time work lives in the FreeRTOS tasks, never in loop():
- *
- *    CORE 1  "imu"      prio 6   500 Hz   I2C read, attitude filter,
- *                                         published to shared state.
- *                    ^ triggered by the MPU6050 data-ready interrupt.
- *
- *    CORE 0  "control"  prio 7   250 Hz   PID, yaw damping, DRV8833 PWM.
- *
- *    CORE 1  loop()     prio 1    25 Hz   console + telemetry + LED.
- *                                         Lowest priority, so it can only
- *                                         run when the IMU task is idle.
- *
- *  If the MPU6050 is not present at boot the robot still comes up, with the
- *  dashboard alive in FAILSAFE and the motors coasting. loop() then probes
- *  the bus every two seconds, so wiring the sensor after power-on recovers
- *  without a reset.
- * ===================================================================== */
+/* Entry point. Real-time work runs in FreeRTOS tasks, never loop():
+ *   core 1  imu      prio 6   500 Hz target (~376 Hz polling)
+ *   core 0  control  prio 20  250 Hz PID + PWM
+ *   core 1  loop()   prio 1   25 Hz console, telemetry, LED
+ * If the IMU is missing at boot the robot still starts in FAILSAFE and
+ * loop() retries the bus every 2 s. */
 
 namespace {
 
@@ -92,6 +79,10 @@ void setup() {
   }
 
   telemetry::begin();
+  /* Restore the operator's trim and gains from NVS. Deliberately after
+   * imu::begin(), because that resets the filter tau to its config.h
+   * default - restoring before it would be overwritten immediately. */
+  persist::begin();
   flightlog::begin();
   webui::begin();
   blynkcloud::begin();   // no-op unless BLYNK_ENABLED 1

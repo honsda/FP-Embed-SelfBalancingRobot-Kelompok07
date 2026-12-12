@@ -7,17 +7,13 @@
 #include "control.h"
 #include "flightlog.h"
 #include "logq.h"
+#include "persist.h"
 #include "state.h"
 
-/* =====================================================================
- *  Serial console + plot stream, plus the consumer side of the log queue.
- *
- *  This runs from loop() on core 1 at the lowest priority, so a slow or
- *  blocked Serial write can never touch the balance loop.
- *
- *  Output is Arduino-Serial-Plotter friendly:  pitch:1.2,rate:-3.4,...
- *  Async messages from the real-time tasks are printed as "# ..." lines.
- * ===================================================================== */
+/* Serial console + plot stream, and the consumer side of the log queue.
+ * Runs from loop() on core 1 at lowest priority, so a blocked Serial write
+ * cannot touch the balance loop. Output is Serial-Plotter friendly
+ * (pitch:1.2,rate:-3.4,...) and async task messages print as "# ...". */
 
 namespace {
 
@@ -94,6 +90,10 @@ void poll() {
     if (now - s_lastLog > 5 * logPeriod) s_lastLog = now;  // resync after a stall
     flightlog::record(now, shared::imuSnapshot(), shared::driveSnapshot());
   }
+
+  /* Commit a pending NVS save. Runs here, in the loop task, never in the
+   * 250 Hz control task: a flash write takes the cache from both cores. */
+  persist::service();
 
   /* ---- plot stream ---- */
   if (cmd::streamOn() && now - s_lastPrint >= (1000 / TELEMETRY_HZ)) {

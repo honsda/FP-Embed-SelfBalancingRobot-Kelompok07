@@ -6,7 +6,7 @@ The dump is whatever `l` printed over serial, so it also contains the 25 Hz
 plot lines; anything that is not a 10-column trace row is ignored.
 
 Trace columns:
-    t_ms, pitch, accPitch, rate, sp, out, L, R, yaw, mode
+    t_ms, pitch, accPitch, rate, sp, out, L, R, yaw, roll, gx, mode
 
 What it reports, per ARMED run:
   * how long it stayed up and how big the angle swings were
@@ -24,10 +24,11 @@ import sys
 
 ROW = re.compile(
     r"^(-?\d+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),"
-    r"(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),([A-Z])$")
+    r"(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),(-?[\d.]+),"
+    r"(-?[\d.]+),([A-Z])$")
 
 COLS = ("t", "pitch", "accPitch", "rate", "sp", "out", "L", "R", "yaw",
-        "mode")
+        "roll", "gx", "mode")
 
 
 def load(path):

@@ -1,17 +1,12 @@
 #pragma once
 #include <Arduino.h>
 
-/* =====================================================================
- *  Quadrature encoder, decoded in hardware by the S3 PCNT peripheral.
+/* Quadrature encoder decoded by the S3 PCNT peripheral: 4x counting in
+ * silicon, no CPU cost and no ISR, so no edge is ever missed.
  *
- *  Disabled by default (ENCODER_ENABLED == 0) because the TT motors are
- *  not fitted with the magnetic encoder discs yet. When you add them,
- *  flip the flag in config.h - no other change needed, the velocity and
- *  position loops light up automatically.
- *
- *  PCNT does 4x counting in silicon: zero CPU cost, zero missed edges,
- *  no ISR at all. That is why it is preferred over pin interrupts here.
- * ===================================================================== */
+ * Disabled by default (ENCODER_ENABLED 0) because the TT motors have no
+ * magnetic discs fitted. Fitting them and flipping the flag in config.h is
+ * all that is needed to activate the velocity and position loops. */
 
 class Encoder {
  public:

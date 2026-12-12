@@ -28,16 +28,16 @@ Laporan Proyek Akhir · Mata Kuliah Embedded System · Kelompok 07
 
 Robot penyeimbang dua roda adalah sistem pendulum terbalik yang tidak stabil
 secara alami: tanpa kendali aktif, robot akan jatuh dalam hitungan detik.
-Proyek ini membangun robot tersebut dari nol — mulai dari pemilihan motor,
+Proyek ini membangun robot tersebut dari nol, mulai dari pemilihan motor,
 perancangan catu daya, pemasangan IMU, sampai firmware kendali waktu-nyata
 dan antarmuka pemantauan berbasis web.
 
 Firmware berjalan di atas FreeRTOS dengan pembagian tugas yang tegas:
-**Core 1 khusus membaca sensor** (target 500 Hz; build ini memakai *polling*
+**Core 1 khusus membaca sensor** (target 500 Hz, build ini memakai *polling*
 tanpa kabel INT, terukur ≈ 376 Hz) dan **Core 0 khusus menjalankan kendali
 PID serta PWM motor** (250 Hz). Tidak ada proses waktu-nyata yang dijalankan
 di `loop()`. Robot berjalan **tanpa encoder** (*IMU-only*), sehingga sudut
-dan laju sudut berasal sepenuhnya dari MPU6050; konsekuensinya, robot dapat
+dan laju sudut berasal sepenuhnya dari MPU6050. Konsekuensinya, robot dapat
 menjaga keseimbangan dan laju putar, tetapi tidak dapat menahan posisi atau
 kecepatan tertentu dalam jangka panjang.
 
@@ -56,7 +56,7 @@ secara opsional, lewat **Blynk Cloud** (`BLYNK_ENABLED`). Hasil simulasi
 (gain 0,090 / 0,150 / 0,0060, sebelum tuning akhir di robot) menunjukkan
 pemulihan kemiringan hingga **15°** dan tetap seimbang pada ketidakcocokan
 massa/CG/torsi hingga ±40 %, dengan batas pemulihan 8,9°–15,1° pada rentang
-itu — lihat catatan sinkronisasi model di §6.3 dan §8.2. Firmware berhasil
+itu. Lihat catatan sinkronisasi model di §6.3 dan §8.2. Firmware berhasil
 dibangun dengan penggunaan **RAM 30,0 %** dan **flash 26,8 %**.
 
 ## 2. Latar belakang dan tujuan
@@ -65,15 +65,15 @@ dibangun dengan penggunaan **RAM 30,0 %** dan **flash 26,8 %**.
 
 Sistem pendulum terbalik adalah benchmark klasik dalam kendali otomatis.
 Pada robot dua roda, satu-satunya cara agar robot tidak jatuh adalah dengan
-menggerakkan roda ke arah kemiringan — persis seperti seseorang menyeimbangkan
+menggerakkan roda ke arah kemiringan, persis seperti seseorang menyeimbangkan
 sapu di telapak tangan. Masalah ini menuntut tiga hal sekaligus:
 
-1. **Pembacaan sensor yang cepat dan konsisten** — keterlambatan 10–20 ms
+1. **Pembacaan sensor yang cepat dan konsisten.** Keterlambatan 10–20 ms
    sudah cukup membuat loop kendali bereaksi terlambat.
-2. **Perhitungan kendali yang deterministik** — PID harus dijalankan pada
+2. **Perhitungan kendali yang deterministik.** PID harus dijalankan pada
    periode tetap, bukan "secepat mungkin".
-3. **Akuisisi data dan antarmuka yang tidak mengganggu loop kendali** —
-   web server dan Wi-Fi tidak boleh membuat motor tersendat.
+3. **Akuisisi data dan antarmuka yang tidak mengganggu loop kendali.**
+   Web server dan Wi-Fi tidak boleh membuat motor tersendat.
 
 ### Tujuan
 
@@ -123,16 +123,16 @@ dipetakan ke **core 0** melalui `CORE_OUTPUT` di `include/config.h`.
 Prioritas `control` (20) sengaja diletakkan **di atas lwIP (18)** agar burst
 TCP tidak menunda tick 4 ms, tetapi **di bawah driver Wi-Fi (23)** agar
 *beacon* tetap dilayani. Ketika dashboard aktif, tugas inilah satu-satunya
-yang bersaing dengan jaringan — dan tidak pernah berbagi core dengan tugas IMU.
+yang bersaing dengan jaringan, dan tidak pernah berbagi core dengan tugas IMU.
 
 ### 4.2 Interrupt dan pewaktuan
 
 * **Build ini memakai *polling*.** `IMU_USE_INT 0` karena modul GY-521 yang
-  dipakai tidak membawa pin INT; tugas IMU bangun tiap satu periode sampel
+  dipakai tidak membawa pin INT. Tugas IMU bangun tiap satu periode sampel
   (timeout notifikasi) lalu membaca register output. Laju terukur ≈ 376 Hz,
   cukup untuk loop 250 Hz. Tidak ada I2C di dalam ISR.
 * **INT tetap didukung.** Bila pin INT disambungkan ke GPIO 10, set
-  `IMU_USE_INT 1`; chip lalu mengeluarkan pulsa *data-ready* 50 µs dan ISR
+  `IMU_USE_INT 1`. Chip lalu mengeluarkan pulsa *data-ready* 50 µs dan ISR
   hanya memanggil `vTaskNotifyGiveFromISR()`. Jangan biarkan flag 1 tanpa
   kabel: pin mengambang, menerima derau, dan memicu interrupt palsu sehingga
   sampel yang sama terbaca dua kali.
@@ -147,8 +147,8 @@ yang bersaing dengan jaringan — dan tidak pernah berbagi core dengan tugas IMU
 |---|---|
 | Data IMU lebih tua dari 120 ms | `FAILSAFE`, motor *coast* |
 | Kemiringan melebihi ±45° dari *setpoint* | *disarm*, motor *coast* (dianggap jatuh) |
-| Percobaan *arm* saat miring/bergerak | ditolak, alasannya dicetak dan dikirim ke HTTP |
-| `z` saat robot bergerak / filter belum menyatu | ditolak (`ZERO_MAX_*`) |
+| Percobaan *arm* saat miring | ditolak, alasannya dicetak dan dikirim ke HTTP |
+| `z` saat robot benar-benar bergerak | ditolak (`HOLD_MAX_*`) |
 | *Auto-arm* saat tegak & diam 300 ms | hanya bila `AUTO_ARM 1` (bawaan **0**) |
 | Permintaan PWM berubah mendadak | dibatasi 25 unit/detik (melindungi gearbox) |
 | Tidak ada perintah remote 400 ms | *lean* dan *yaw* kembali ke nol |
@@ -157,10 +157,10 @@ yang bersaing dengan jaringan — dan tidak pernah berbagi core dengan tugas IMU
 
 Motor selalu dalam keadaan *coast* saat boot.
 
-**Auto-arm (opsional; mati secara bawaan).** Build yang dikirim memakai
+**Auto-arm (opsional, mati secara bawaan).** Build yang dikirim memakai
 `AUTO_ARM 0` dan `AUTO_TRIM 0`: robot **tidak** bergerak sampai operator
-menekan `a`, tombol ARM di dashboard, atau sakelar Blynk. Ini disengaja —
-robot yang *arm* sendiri saat diletakkan di meja adalah mode kegagalan yang
+menekan `a`, tombol ARM di dashboard, atau sakelar Blynk. Ini disengaja:
+Robot yang *arm* sendiri saat diletakkan di meja adalah mode kegagalan yang
 mahal. Bila fitur diaktifkan, pengendali menunggu robot berdiri tegak
 (galat < `ARM_TILT_DEG` 10° dan laju < `ARM_RATE_DPS` 8 dps), sumbu atas
 benar-benar menghadap ke atas (`az > ARM_MIN_AZ_G` 0,5 g), dan robot lolos
@@ -169,23 +169,63 @@ Penawarannya **terbuka sepanjang sesi** (`AUTO_ARM_WINDOW_MS 0`), jadi board
 boleh menyala saat robot masih tergeletak. Batasannya:
 
 * jeda `AUTO_ARM_COOLDOWN_MS` 1 detik setelah *disarm*, supaya jatuh tidak
-  langsung berubah menjadi *arm* ulang;
+  langsung berubah menjadi *arm* ulang.
 * robot yang jatuh miring ke samping membuat pasangan akselerometer
-  degenerate dan `az` mendekati nol; gerbang `az` itulah yang mencegah
-  `pitch` acak ("+70°") lolos pemeriksaan;
+  degenerate dan `az` mendekati nol. Gerbang `az` itulah yang mencegah
+  `pitch` acak ("+70°") lolos pemeriksaan.
 * perintah `d` (atau tombol DISARM) membatalkan auto-arm sampai daya
-  dimatikan;
+  dimatikan.
 * `FAILSAFE` juga membatalkan auto-arm.
 
-Gerbang "benar-benar diam" sama dengan `z`: `ZERO_MAX_RATE_DPS` 3°/s dan
-`ZERO_MAX_DISAGREE_DEG` 1,5°. Tanpa gerbang kedua, robot yang baru
-diletakkan bisa *arm* memakai `pitch` yang masih tertinggal dari
-akselerometer — selisihnya lalu menjadi offset permanen, dan PID mendorong
-robot melewati titik tegak sejauh offset itu.
+Gerbang "benar-benar diam" sama dengan `z`, dan diukur atas **jendela 2 detik**,
+**bukan** sesaat: simpangan baku sudut pitch dikali dua < `HOLD_MAX_SPREAD_DEG`
+4°, sudut bergeser < `HOLD_MAX_TREND_DEG` 1,2° antara paruh lama dan paruh baru
+jendela, dan
+**`|a|` berada di pita `ARM_AMAG_MIN..MAX`** (0,70–1,30 g; untuk `z` lebih ketat,
+0,85–1,15 g).
+
+> **Kenapa `|a|`, bukan selisih sudut.** Gerbang ini dulu membandingkan sudut
+> hasil filter dengan sudut akselerometer, dan itu salah dengan cara yang
+> kejam: sudut akselerometer rusak oleh gaya apa pun selain gravitasi. Jadi
+> begitu robot disandarkan ke sesuatu supaya tidak goyang, gerbangnya menolak
+> **lebih keras**. "Tahan lebih diam" justru memperburuk.
+>
+> `|a|` adalah uji sentuhan yang jujur: di bawah gravitasi saja nilainya
+> 1,00 g pada kemiringan apa pun, dan tangan atau dinding menggesernya. Uji ini
+> tidak tahu arah kemiringan, jadi tidak mungkin tertukar dengan sudut.
+>
+> **Kenapa 2σ, bukan rentang puncak-ke-puncak.** Ukuran lama adalah separuh
+> rentang puncak-ke-puncak, dan itu ditentukan oleh **satu** sampel terburuk
+> dalam jendela. Tangan yang memegang robot selalu menghasilkan satu: pada
+> tremor Gaussian 1,5° rentang puncak-ke-puncaknya sekitar 6σ, sehingga
+> "sebaran" terukur 3,2° dan robot yang praktis diam **ditolak**. Dua kali
+> simpangan baku kira-kira 1,4× amplitudo sinusoida, jadi ambangnya tetap
+> berarti sama, tetapi satu lonjakan tidak lagi menentukan hasil.
+>
+> Uji selisih sudut itu juga **mematikan diri sendiri**: *zero-rate update*
+> yang seharusnya menarik sudut filter kembali ke akselerometer ikut digerbangi
+> oleh uji yang sama. Selisih besar mematikan satu-satunya mekanisme yang bisa
+> memperkecilnya — terkunci permanen. Sekarang `ok` hanya berarti "sudutnya
+> tidak berayun", dan `amagOk()` dipakai terpisah oleh pemanggil.
+
+> Tangan manusia tidak bisa menahan robot 0,5 kg diam-diam: *tremor* memuncak
+> di 8–20 °/s. Gerbang lama memakai laju **sesaat** dengan batas 3 °/s,
+> sehingga `z` dan `a` **selalu** ditolak selama robot dipegang — tombol ZERO
+> dan ARM jadi seperti mati. Karena *tremor* berosilasi di sekitar nol,
+> yang benar adalah menilai **sebaran sudut** selama 2 detik, dan mengunci
+> **rata-ratanya**. Nilai yang dikunci diambil dari separuh jendela terbaru,
+> supaya tangan yang melayang pelan tidak membuat trim tertinggal.
+>
+> Gerbang ini **tidak** memakai laju giroskop sama sekali, dan itu disengaja.
+> Giroskop menyimpan **bias sisa** yang muncul sebagai laju konstan walau robot
+> benar-benar diam. Terukur di build ini: sebaran sudut 0,2° sementara
+> `rate` membaca **+4,6 °/s** — mustahil secara fisika, karena 4,6 °/s akan
+> menggeser sudut 9° dalam 2 detik. Itu bias, bukan gerakan, dan uji laju
+> tidak bisa membedakan keduanya. Sudut bisa.
 
 **Auto-trim (ikut `AUTO_TRIM`, bawaan 0).** Chassis V3.6 tidak berdiri tepat
 di 0°: di bangku ukur terbaca +1,2°. Tanpa *encoder*, selisih 1° saja cukup
-membuat integrator jenuh dan robot melaju terus sampai jatuh — ia seimbang,
+membuat integrator jenuh dan robot melaju terus sampai jatuh. Ia seimbang,
 tapi tidak mau diam. Bila `AUTO_TRIM 1`, saat auto-arm terjadi sudut tegak
 yang terukur langsung dijadikan titik nol (`sp = pitch`), sama seperti
 mengirim `z` di lantai:
@@ -199,8 +239,8 @@ mengirim `z` di lantai:
 
 Auto-trim hanya diizinkan bila `|pitch| <= AUTO_TRIM_MAX_DEG` (3°) dan lolos
 gerbang diam yang sama, supaya robot yang dipegang miring tidak *arm* dengan
-target *lean* yang salah. Pada build manual, lakukan hal yang sama dengan `z`;
-hasilnya **otomatis disimpan ke NVS** sehingga tidak perlu diulang tiap
+target *lean* yang salah. Pada build manual, lakukan hal yang sama dengan `z`.
+Hasilnya **otomatis disimpan ke NVS** sehingga tidak perlu diulang tiap
 power-on.
 
 ## 5. Skematik dan wiring
@@ -213,14 +253,14 @@ power-on.
 |---|---|---|
 | I2C SDA | GPIO 8 | MPU6050 SDA |
 | I2C SCL | GPIO 9 | MPU6050 SCL |
-| IMU interrupt (opsional) | GPIO 10 | MPU6050 INT (*data-ready*) — tidak dipakai pada build ini (`IMU_USE_INT 0`) |
+| IMU interrupt (opsional) | GPIO 10 | MPU6050 INT (*data-ready*), tidak dipakai pada build ini (`IMU_USE_INT 0`) |
 | Motor kiri | GPIO 4 / 5 | DRV8833 AIN1 / AIN2 |
 | Motor kanan | GPIO 6 / 7 | DRV8833 BIN1 / BIN2 |
 | IMU power | 3V3 | MPU6050 VCC (AD0 → GND, alamat `0x68`) |
 | Driver enable | 3V3 | DRV8833 STBY (nSLEEP) |
 | Daya logika | 5V | Buck A OUT+ (5,0 V) |
-| Daya motor | — | Buck B OUT+ (6,0 V) → DRV8833 VM |
-| Baterai (opsional) | GPIO 1 | pembagi 2:1 dari LiPo+ — **belum dipasang** |
+| Daya motor | - | Buck B OUT+ (6,0 V) → DRV8833 VM |
+| Baterai (opsional) | GPIO 1 | pembagi 2:1 dari LiPo+, **belum dipasang** |
 
 Pin yang sengaja dihindari: 0/3/45/46 (*strapping*), 19/20 (USB native),
 26–37 (flash/PSRAM pada modul tertentu).
@@ -237,16 +277,16 @@ LiPo (−) ───────────────────────
 ### 5.3 Catatan kelistrikan
 
 1. **Kapasitor 470 µF + 0,1 µF di VM–GND** wajib. Buck tidak dapat menyerap
-   energi balik dari motor; tanpa kapasitor, tegangan VM bisa melonjak dan
+   energi balik dari motor. Tanpa kapasitor, tegangan VM bisa melonjak dan
    merusak buck atau memicu proteksi.
 2. **Buck B harus ≥ 3 A.** Dua motor TT pada 6 V menarik sekitar 1,2–1,5 A
-   masing-masing saat berbeban; *brown-out* pada VM terlihat seperti bug PID.
-3. **Star ground di baterai.** Arus motor bersifat pulsa; jika berbagi jalur
+   masing-masing saat berbeban. *Brown-out* pada VM terlihat seperti bug PID.
+3. **Star ground di baterai.** Arus motor bersifat pulsa. Jika berbagi jalur
    dengan GND ESP32, setiap pulsa menjadi lonjakan tegangan di GND logika.
 4. **Jangan memberi daya Buck A dan USB bersamaan.**
 5. **STBY harus HIGH.** Jika tidak, keluaran DRV8833 *high-impedance* dan
    motor tidak akan bergerak.
-6. **Proteksi baterai.** `PIN_VBAT` belum dihubungkan; gunakan pack dengan
+6. **Proteksi baterai.** `PIN_VBAT` belum dihubungkan. Gunakan pack dengan
    BMS/*low-voltage cutoff* atau pantau tegangan secara manual.
 
 Detail lengkap dan urutan *bring-up* ada di [`docs/WIRING.md`](docs/WIRING.md).
@@ -276,22 +316,22 @@ Parameter yang dipakai:
 | **Kp minimum** | **0,0197 duty/deg** |
 
 `Kp_min = A / (B · F_max)` adalah gain saat loop tepat *neutrally stable*
-(robot "seimbang" pada sudut berapa pun). Di bawah nilai itu pendulum menang;
-praktiknya dibutuhkan 3–5× nilai tersebut.
+(robot "seimbang" pada sudut berapa pun). Di bawah nilai itu pendulum menang.
+Praktiknya dibutuhkan 3–5× nilai tersebut.
 
 Angka di atas berasal dari *mass budget* yang memakai datum CAD di halaman 2
 [spesifikasi mekanik](docs/Spesifikasi_Mekanik_BalanceBot_V3_6.pdf): poros
 roda `Z = 0`, plat bawah −15…−11, dek tengah 65…69, dek atas 107…111, lantai
 −32,5 mm. Motor TT (badan 70 mm, poros 11 mm dari ujung bawah) menempatkan
-CG-nya di +24 mm; MPU6050 dan DRV8833 duduk di *riser* 8 mm pada plat bawah
+CG-nya di +24 mm. MPU6050 dan DRV8833 duduk di *riser* 8 mm pada plat bawah
 (+3 mm), ESP32 di rel 10 mm dan LM2596 di *standoff* 4 mm pada dek tengah
 (+88 dan +79 mm), baterai di *cradle* 3 mm pada dek atas (+120,5 mm).
-Satu-satunya massa yang tidak tercantum di PDF adalah baterai; pack
+Satu-satunya massa yang tidak tercantum di PDF adalah baterai. Pack
 64 × 16,5 × 13 mm setara ±35 g dan itu yang dipakai.
 
 > Massa, CG, dan perilaku balancing **belum diverifikasi fisik**. Semua angka
 > di sini adalah estimasi dari geometri CAD + massa komponen, dan dipakai
-> sebagai titik awal tuning — lihat catatan validasi di halaman 6 PDF.
+> sebagai titik awal tuning. Lihat catatan validasi di halaman 6 PDF.
 
 ### 6.2 Hukum kendali
 
@@ -314,14 +354,14 @@ yaw_correction = TURN_KP · (yaw_rate − yaw_target)
   bagus.
 * **Integral digerbangi (anti-windup).** Karena tidak ada umpan balik roda,
   galat kecil yang menetap sudah cukup membuat integrator mentok di
-  `PID_I_LIMIT` (0,05) dan berubah menjadi dorongan tetap — robot lalu
+  `PID_I_LIMIT` (0,05) dan berubah menjadi dorongan tetap, robot lalu
   melaju sampai jatuh. Integrator hanya berjalan bila
   `|error| > PID_I_BAND_DEG` (0,5°) dan meluruh dengan tetapan waktu
   1/`PID_I_LEAK_HZ` (0,5 s) saat galat lebih kecil. Batas integral dapat
-  diubah *live* dengan `n<v>` atau dari dashboard; `0,15–0,25` memberi
+  diubah *live* dengan `n<v>` atau dari dashboard. `0,15–0,25` memberi
   integrator "gigi" bila robot menahan *lean* kecil terus-menerus, tetapi
   terlalu besar membuatnya berburu.
-* **Redaman yaw** memanfaatkan giroskop Z; tidak ada odometri, sehingga
+* **Redaman yaw** memanfaatkan giroskop Z. Tidak ada odometri, sehingga
   heading hanya stabil jangka pendek.
 
 ### 6.3 Gain bawaan
@@ -336,14 +376,14 @@ yaw_correction = TURN_KP · (yaw_rate − yaw_target)
 | `PID_I_LEAK_HZ` | 2,0 | laju luruh integrator di dalam pita (τ = 0,5 s) |
 | `TURN_KP` | 0,0040 | redaman yaw per derajat/detik |
 | `CONTROL_HZ` | 250 | periode kendali 4 ms |
-| `IMU_SAMPLE_HZ` | 500 | periode target 2 ms; *polling* terukur ≈ 2,7 ms (376 Hz) |
+| `IMU_SAMPLE_HZ` | 500 | periode target 2 ms. *Polling* terukur ≈ 2,7 ms (376 Hz) |
 | `MOTOR_DEADBAND` | 0,008 | di bawah ini dianggap berhenti |
 | `MOTOR_KICK` | 0,045 | duty minimum untuk melawan stiksi |
 | `MOTOR_SLEW_PER_S` | 25 | batas slew duty/detik |
 | `IMU_LPF_TAU_S` | 0,35 | tetapan waktu filter komplementer |
 
 > Tabel ini mengikuti `include/config.h`. Gain 0,120 / 0,030 / 0,012 adalah
-> hasil tuning tangan di robot; set simulasi lama (0,090 / 0,150 / 0,0060)
+> hasil tuning tangan di robot. Set simulasi lama (0,090 / 0,150 / 0,0060)
 > yang menghasilkan angka di §8.2 **tidak** sama. `sim/model.py` juga masih
 > memakai model sensor lama (`atan2(ay,az)` untuk sumbu Y, tanpa gerbang
 > integrator) dan *deadband/kick/slew* lama, jadi `sim/run.py` saat ini
@@ -367,15 +407,15 @@ akselerometer ikut merasakan percepatan kereta sendiri (`ay = g·sin θ +
 a·cos θ`), sehingga output kendali masuk kembali ke estimasi sudut. Terlalu
 panjang: bias giroskop yang tersisa menjadi *lean* tetap sebesar
 `offset = bias × τ`. Di board ini bias sumbu keseimbangan ≈ +1,1 °/s, jadi
-`τ` 0,35 s memberi offset ≈ 0,39° — masih bisa dihapus integrator — sedangkan
+`τ` 0,35 s memberi offset ≈ 0,39°, masih bisa dihapus integrator, sedangkan
 `τ` 1,0 s memberi ≈ 1,11° dan robot melaju. Kalau `τ` dinaikkan, kalibrasi
 giroskop dulu (`c`) dan jaga `bias × τ` di bawah ≈ 0,5°.
 
 Sumbu keseimbangan **bukan** sumbu gambar mekanik: pengukuran
 `check_axes.py` menunjukkan poros roda sejajar **chip Y**, sehingga gravitasi
 berayun di bidang X–Z dan firmware memakai `pitch = atan2(−ax, az)` dengan
-laju `gy`. Membaca pasangan roll (sumbu X) membuat sudut dan laju 90° berbeda
-— robot masih bisa "seimbang" karena filter didominasi giroskop, tetapi
+laju `gy`. Membaca pasangan roll (sumbu X) membuat sudut dan laju 90° berbeda,
+tetapi robot masih bisa "seimbang" karena filter didominasi giroskop,
 referensi gravitasinya hilang dan bias giroskop menentukan *lean*-nya. Itu
 sebabnya dulu robot selalu butuh trim permanen.
 
@@ -412,7 +452,7 @@ axis      bias dps     spread      noise
 x            +0.42       0.31       0.08
 y            -0.15       0.28       0.07
 z            +0.03       0.22       0.06
-[cal] STILL — bias valid  (spread batas 4.0 dps)
+[cal] STILL - bias valid  (spread batas 4.0 dps)
 [accel] rata-rata  x=+0.01  y=-0.02  z=+1.00 g
 [accel] |a| = 1.000 g (OK)
 [sudut] pitch sumbu Y = -1.15 deg  (dipakai firmware)
@@ -423,25 +463,56 @@ Kriteria:
 * `WHO_AM_I` harus salah satu ID MPU6050/MPU6500 yang dikenal:
   `0x68`, `0x70`, `0x71`, atau `0x73`. Board uji di proyek ini membaca
   `0x70` (MPU6500-compatible) dan tetap berfungsi normal.
-* *Spread* giroskop < 4 °/s; jika lebih, robot bergerak saat pengukuran.
+* *Spread* giroskop < 4 °/s. Jika lebih, robot bergerak saat pengukuran.
 * `|a|` sekitar 1,00 g.
 * Sumbu sudah dicek dengan `python check_axes.py` (lihat §7.3 langkah 1).
   Miringkan robot ke depan: `pitch` harus **positif dan besar** (bukan ~0).
-  `~0` berarti sumbu sudut salah; **negatif** berarti tandanya salah.
+  `~0` berarti sumbu sudut salah. **Negatif** berarti tandanya salah.
 
-> **`IMU_PITCH_SIGN` harus dipilih supaya pitch depan POSITIF.**
+> **Arah loop ditentukan oleh `IMU_PITCH_SIGN`, dan itu saklar runtime.**
 > Konstanta itu mengalikan sudut akselerometer **dan** laju giroskop sekaligus,
-> jadi membaliknya membalik arah kendali juga. Itu justru yang diinginkan bila
-> tandanya salah — tetapi bila sumbunya yang salah, membalik tanda tidak
-> menolong sama sekali. Gejalanya berbeda:
+> jadi nilainya konsisten di kedua pilihan; yang berubah hanya **arah** loop.
+> Nilai yang dipakai build ini adalah **`-1.0f`**: pitch depan terbaca
+> **negatif**. Itu bukan pilihan konvensi, itu hasil pengukuran dudukan.
 >
-> * pitch depan **~0** → sumbu salah (`IMU_BALANCE_AXIS_Y` / `axisTilt()`).
-> * pitch depan **negatif dan besar** → tanda salah (`IMU_PITCH_SIGN = -1.0f`).
+> Jangan menebak nilainya dari analisis sumbu. Tanda `ax` saat robot miring ke
+> depan bergantung pada orientasi fisik modul, dan tidak ada kode yang bisa
+> mengetahuinya. Gunakan perintah **`y`**:
+>
+> ```text
+> y      -> pitch sign = -1
+> y!     -> flip (trim otomatis di-reset, lalu tekan `z` lagi)
+> S      -> simpan supaya bertahan setelah power-off
+> ```
+>
+> Cara mengujinya, roda **diangkat**: miringkan robot ke depan. Kalau roda
+> berputar ke **belakang** (menjauhi arah jatuh), berarti loop terbalik —
+> tekan `y!`, lalu `z`, lalu `a`.
+>
+> Gejala yang perlu dibedakan:
+>
+> * pitch depan **~0** → sumbu salah (`IMU_BALANCE_AXIS_Y` / `axisTilt()`);
+>   `y!` tidak akan menolong.
+> * robot **melaju menjauhi arah jatuh dan makin cepat** → arah loop salah;
+>   tekan `y!`.
+> * robot **bergetar lalu jatuh** saat miring kecil → bukan tanda, tapi
+>   `kd` terlalu kecil atau `i_limit` terlalu kecil.
+>
+> Ada jebakan ketiga yang lebih licin, dan itu yang pernah menjatuhkan build
+> ini: sudut dan laju bisa **sepakat secara label** tetapi **berlawanan arah**.
+> Filter komplementer mengintegrasikan laju dan hanya perlahan percaya
+> akselerometer; pada `tau` 0,35 porsinya **99 % integrasi giroskop**. Jadi
+> kalau pasangan `atan2` dan sumbu giroskop berbeda tanda, filter berhenti di
+> **−θ** sementara akselerometer melaporkan **+θ**, dan pengendali menerima
+> sudut yang tandanya terbalik. Robot langsung tidak bisa dikendalikan.
+> Aturannya simetris dan mudah diperiksa: pasangan roll sudah benar, yaitu
+> `atan2(+ay, az)` dengan `+gx`, karena turunan `atan2(ay,az)` memang `+gx`.
+> Maka pasangan pitch harus `atan2(+ax, az)` dengan `+gy`.
 >
 > Tanda yang salah **bukan** masalah tuning: loop jadi umpan balik positif,
 > perintah langsung jenuh 100 %, robot berayun ±10° beberapa detik lalu jatuh,
 > dan tidak ada gain yang bisa menyelamatkannya. Tanda yang benar memberi
-> `corr(err, rate) < 0` pada flight log; tanda yang salah memberi **positif**.
+> `corr(err, rate) < 0` pada flight log. Tanda yang salah memberi **positif**.
 
 ### 7.2 Tes motor
 
@@ -456,26 +527,39 @@ f/b   maju/mundur        l/r  putar kiri/kanan
 Alat uji ini memakai *deadband* 3 %, *kick* 10 %, dan *slew* 8 unit/detik
 (lebih konservatif daripada firmware utama: 0,8 %, 4,5 %, 25 unit/detik),
 serta *dead-man timer* 4 detik. Kedua roda harus berputar pada arah yang
-benar; jika terbalik, ubah `MOTOR_L_INVERT` / `MOTOR_R_INVERT` di
+benar. Jika terbalik, ubah `MOTOR_L_INVERT` / `MOTOR_R_INVERT` di
 `include/config.h` (atau konstanta di alat uji), bukan menyolder ulang kabel.
 
 ### 7.3 Urutan bring-up
 
 1. Set Buck A = 5,0 V dan Buck B = 6,0 V **tanpa beban**.
-2. Beri daya ESP32 saja; pastikan serial menampilkan `WHO_AM_I` yang dikenal
-   (`0x68`, `0x70`, `0x71`, atau `0x73`; board ini `0x70`).
-3. Motor masih terlepas; amati `pitch` di dashboard sambil memiringkan robot.
+2. Beri daya ESP32 saja. Pastikan serial menampilkan `WHO_AM_I` yang dikenal
+   (`0x68`, `0x70`, `0x71`, atau `0x73`, board ini `0x70`).
+3. Motor masih terlepas. Amati `pitch` di dashboard sambil memiringkan robot.
    Jalankan `python check_axes.py` sekali untuk memastikan sumbu sudut dan
    sumbu laju cocok (`IMU_BALANCE_AXIS_Y`). Pada frame ini sumbu roda
-   sejajar chip **Y**, jadi pitch = `atan2(-ax, az)` dengan laju `gy`, dan
-   `IMU_PITCH_SIGN = -1.0f` mengembalikan tandanya.
-   Miringkan ke depan: `pitch` menjadi **positif** dan besar.
-4. Hubungkan motor dengan **roda diangkat**; *arm* dan cek respons terhadap
+   sejajar chip **Y**, jadi pitch = `atan2(+ax, az)` dengan laju `gy`, dan
+   `IMU_PITCH_SIGN = -1.0f` pada build ini. Yang wajib benar adalah sudut dan
+   laju **searah**; arah absolutnya ditentukan perintah `y` (lihat §7.1).
+   Miringkan ke depan: catat tanda `pitch`. Lalu putar roda dengan `m0.3` —
+   keduanya harus menuju arah yang sama dengan kemiringan itu.
+4. Hubungkan motor dengan **roda diangkat**. *Arm* dan cek respons terhadap
    kemiringan kecil.
-5. Baru letakkan di lantai, pegang tegak, lalu tekan `a` (atau tombol ARM).
-   Build bawaan **tidak** *arm* sendiri (`AUTO_ARM 0`). Bila ingin robot
-   *arm* otomatis saat ditegakkan, set `AUTO_ARM 1` (dan `AUTO_TRIM 1` untuk
-   langsung memakai sudut tegak sebagai *setpoint*) — lihat §4.3.
+5. Baru letakkan di lantai, pegang tegak **diam selama ~4 detik**, lalu tekan
+   `a` (atau tombol ARM). Build bawaan **tidak** *arm* sendiri (`AUTO_ARM 0`).
+   Bila ingin robot *arm* otomatis saat ditegakkan, set `AUTO_ARM 1` (dan
+   `AUTO_TRIM 1` untuk langsung memakai sudut tegak sebagai *setpoint*).
+   Lihat §4.3.
+
+> **Kenapa harus menunggu ~4 detik?** Firmware mempelajari **bias sisa
+> giroskop** selama robot *disarmed* dan tidak berputar. Kalibrasi saat boot
+> hanya sekali, 1,6 detik, dan offset MPU6500 bergeser terhadap suhu. Sisa
+> bias `b` menjadi kemiringan tetap sebesar `b × IMU_LPF_TAU_S`; terukur di
+> robot ini sisa +4,6 °/s pada tau 0,35 memberi **+1,6°** — persis angka
+> "kenapa `pitch` +1,6 saat saya pegang tegak". Setelah ~4 detik bias turun
+> ke <0,1 °/s dan kemiringannya <0,05°, lalu `z` boleh mengunci trim.
+> Selama itu `z` menjawab `gyro bias still settling`. Lihat `bias_y` dan
+> `lean_from_bias` pada perintah `s`.
 
 ### 7.4 Grafik Serial Plotter
 
@@ -512,9 +596,9 @@ Tiga konfigurasi diuji dari kemiringan awal 3°:
 
 | Konfigurasi | Jatuh? | Waktu jatuh | Waktu settle | RMS sudut | Duty puncak |
 |---|---|---|---:|---:|---:|
-| Sumbu X + hukum lama (bawaan awal) | ya | 0,148 s | — | — | — |
-| Sumbu Y, gain lama (0,30 / 1,20 / 0,0060) | ya | 0,364 s | — | — | — |
-| **Sumbu Y + gain hasil simulasi (0,090 / 0,150 / 0,0060)** | **tidak** | — | **0,08 s** | ~0,1° | 0,24 |
+| Sumbu X + hukum lama (bawaan awal) | ya | 0,148 s | - | - | - |
+| Sumbu Y, gain lama (0,30 / 1,20 / 0,0060) | ya | 0,364 s | - | - | - |
+| **Sumbu Y + gain hasil simulasi (0,090 / 0,150 / 0,0060)** | **tidak** | - | **0,08 s** | ~0,1° | 0,24 |
 
 > Seluruh angka §8.2 adalah **hasil simulasi historis**, bukan pengukuran
 > robot dan bukan tuning yang dikirim di `config.h` (0,120 / 0,030 / 0,012).
@@ -559,15 +643,15 @@ batas atas itu.
 | Kemampuan | Dengan encoder | IMU-only (build ini) |
 |---|---|---|
 | Seimbang saat diam | ya | **ya** |
-| Menahan kecepatan tetap | ya | tidak — *lean* = percepatan |
+| Menahan kecepatan tetap | ya | tidak, *lean* = percepatan |
 | Menahan posisi tetap | ya | tidak |
-| Sudut putar eksak | ya (odometri) | tidak — hanya laju, perlahan *drift* |
+| Sudut putar eksak | ya (odometri) | tidak, hanya laju, perlahan *drift* |
 | Berhenti saat stik dilepas | ya | berhenti **mempercepat**, masih meluncur |
 
 Konsekuensi praktis:
 
 * Stik berfungsi sebagai **pedal gas**, bukan pengatur kecepatan.
-* Heading melenceng perlahan karena tidak ada odometri; redaman yaw hanya
+* Heading melenceng perlahan karena tidak ada odometri. Redaman yaw hanya
   memperlambat, tidak menghilangkan.
 * Kalibrasi giroskop saat start lebih penting: bias yang salah terbaca
   sebagai rotasi konstan.
@@ -576,7 +660,7 @@ Konsekuensi praktis:
 
 Chassis V3.6 adalah struktur tiga tingkat dengan roda 65 mm, gearbox TT 1:48,
 dan empat kolom *threaded rod* M3. Massa total 352 g dengan CG 55,7 mm di atas
-poros (88,2 mm dari lantai) — hasil *mass budget* dari dimensi CAD, bukan
+poros (88,2 mm dari lantai), hasil *mass budget* dari dimensi CAD, bukan
 timbangan.
 
 *Mass budget* lengkap (Z diukur dari poros roda, datum CAD halaman 2 PDF):
@@ -600,7 +684,7 @@ timbangan.
 | Kabel & konektor | 10,0 | 60 |
 | **Total bodi** | **291,9** | **55,7** |
 | Roda ×2 (di poros) | 60,0 | 0 |
-| **Total keseluruhan** | **351,9** | — |
+| **Total keseluruhan** | **351,9** | - |
 
 Massa part cetak dihitung dari volume STL (122,991 cm³ solid = 152,5 g):
 plat dicetak 4 dinding + 30 % *gyroid* sehingga efektif ±0,744 g/cm³
@@ -616,17 +700,17 @@ diambil langsung dari port serial. Yang terukur:
 | Parameter | Hasil |
 |---|---|
 | `WHO_AM_I` | `0x70` → MPU6500/MPU9250-compatible (bukan 0x68) |
-| Kalibrasi giroskop (800 sampel) | ±2 detik; bias x −9,25 / y +0,79 / z −2,76 dps |
+| Kalibrasi giroskop (800 sampel) | ±2 detik. Bias x −9,25 / y +0,79 / z −2,76 dps |
 | Laju sampling IMU | 1,99–2,7 ms/sampel (≈ 370–500 Hz) |
 | Loop kendali | **250,0 Hz** konsisten |
 | Jitter tick | 48–234 µs dengan Wi-Fi AP aktif |
 | `faults` selama 11 detik | 0 |
-| Mode saat diam | `DISARMED` pada build bawaan; setelah `a`, `ARMED` dengan `sp` hasil `z`/trim |
+| Mode saat diam | `DISARMED` pada build bawaan. Setelah `a`, `ARMED` dengan `sp` hasil `z`/trim |
 | Boot lengkap sampai `[boot] ready` | < 2,5 detik |
 
 Baris `[blynk] disabled (BLYNK_ENABLED 0)` dan `[web] AP "BalanceBot"`
 muncul di log, memastikan kedua jalur remote berada pada kondisi yang
-diharapkan. Cuplikan berikut berasal dari sesi ketika `AUTO_ARM 1`; build
+diharapkan. Cuplikan berikut berasal dari sesi ketika `AUTO_ARM 1`. Build
 bawaan mencetak `DISARMED` sampai operator menekan `a`:
 
 ```text
@@ -638,20 +722,20 @@ bawaan mencetak `DISARMED` sampai operator menekan `a`:
 
 > Satu kali pada detik-detik awal setelah boot terukur lonjakan jitter
 > ~338 ms. Itu bertepatan dengan inisialisasi Wi-Fi/AP (`PRIO_CONTROL` 20
-> di bawah driver Wi-Fi 23), bukan aktivitas loop kendali; nilai itu
+> di bawah driver Wi-Fi 23), bukan aktivitas loop kendali. Nilai itu
 > hilang sendiri pada jendela pengukuran berikutnya dan setelah AP siap
 > jitter kembali ke puluhan mikrodetik. Untuk uji balap tanpa jaringan,
 > set `WEB_ENABLED 0`.
 
 Pin INT MPU6050 tidak dipasang pada build ini (`IMU_USE_INT 0`), sehingga
 tugas IMU berjalan dengan *polling* satu periode sampel. Laju terukur
-**≈ 376 Hz** — masih di atas loop kendali 250 Hz — dengan jitter timestamp
+**≈ 376 Hz**, masih di atas loop kendali 250 Hz, dengan jitter timestamp
 sedikit lebih besar daripada mode INT. Bila pin INT disambungkan ke GPIO 10,
-set `IMU_USE_INT 1`; jangan membiarkan flag 1 tanpa kabel karena pin
+set `IMU_USE_INT 1`. Jangan membiarkan flag 1 tanpa kabel karena pin
 mengambang dan dapat memicu interrupt palsu. Detail di `docs/WIRING.md`.
 
 Selain itu, `cad/` menyimpan chassis parametrik lama berukuran 100 × 100 mm
-dengan roda 42 mm — dipakai sebagai studi desain dan tetap dapat dicetak:
+dengan roda 42 mm, dipakai sebagai studi desain dan tetap dapat dicetak:
 
 | File | Isi |
 |---|---|
@@ -663,8 +747,8 @@ dengan roda 42 mm — dipakai sebagai studi desain dan tetap dapat dicetak:
 
 ![Render chassis](assets/chassis_iso.png)
 
-> Chassis 100 × 100 mm memakai roda 42 mm dan target CG 57 mm dari lantai;
-> angka gain di firmware **tidak** berlaku untuk konfigurasi itu. Gunakan
+> Chassis 100 × 100 mm memakai roda 42 mm dan target CG 57 mm dari lantai.
+> Angka gain di firmware **tidak** berlaku untuk konfigurasi itu. Gunakan
 > angka dari `sim/` untuk chassis V3.6.
 
 ## 9. Struktur repositori
@@ -739,35 +823,35 @@ pio device monitor               # 115200 baud
 
 ### 10.2 Dashboard
 
-Robot membuat *access point* sendiri — tanpa router dan tanpa aplikasi:
+Robot membuat *access point* sendiri, tanpa router dan tanpa aplikasi:
 
 1. Nyalakan robot.
 2. Sambungkan ponsel ke Wi-Fi **`BalanceBot`** / **`balance123`**.
 3. Buka **http://192.168.4.1** (atau **http://balancebot.local**).
 
-Ponsel akan mengeluh "tanpa internet" — pilih **Tetap terhubung**. Alamat
+Ponsel akan mengeluh "tanpa internet", pilih **Tetap terhubung**. Alamat
 `192.168.4.1` tidak pernah berubah selama mode AP.
 
 Fitur dashboard:
 
 * `pitch`, laju sudut, `ACC TILT` (sudut akselerometer), `ROLL`, dan
-  `YAW RATE` *live*; grafik 60 detik (240 sampel @ 4 Hz); status loop
-  (Hz, jitter, `faults`);
-* tombol `ARM`, `DISARM`, `ZERO`, `SAVE`, `CALIBRATE`, `WIFI OFF`;
+  `YAW RATE` *live*, grafik 60 detik (240 sampel @ 4 Hz), status loop
+  (Hz, jitter, `faults`).
+* tombol `ARM`, `DISARM`, `ZERO`, `SAVE`, `CALIBRATE`, `WIFI OFF`.
 * slider `Kp`, `Ki`, `Kd`, *setpoint*, serta `KICK`, `SLEW`, dan `FILTER`
-  (τ) yang langsung berlaku;
+  (τ) yang langsung berlaku.
 * halaman `/drive` untuk kendali dari ponsel (stik atau WASD).
 
 Halaman mem-*poll* `/api/state` pada **4 Hz** (satu permintaan dalam
 penerbangan), bukan 10 Hz: respons AP bisa memakan puluhan milidetik, dan
 polling cepat hanya menumpuk antrean sehingga angka yang tampil justru
-tertinggal. Dashboard **tidak wajib** untuk menjalankan robot — build
-bawaan *arm* lewat perintah — dan Blynk dapat menggantikan joystick bila
+tertinggal. Dashboard **tidak wajib** untuk menjalankan robot. Build
+bawaan *arm* lewat perintah, dan Blynk dapat menggantikan joystick bila
 kredensialnya diisi. Dashboard tetap dipertahankan karena satu-satunya
 jalur penyetelan dan telemetri yang berfungsi tanpa akun, tanpa internet,
 dan tanpa aplikasi: dipakai saat `z` (*zero setpoint*), `SAVE`,
 kalibrasi ulang, atau mencari gain. Untuk build yang lebih ringan, set
-`WEB_ENABLED 0`; loop kendali 250 Hz tetap berjalan tanpa gangguan Wi-Fi
+`WEB_ENABLED 0`. Loop kendali 250 Hz tetap berjalan tanpa gangguan Wi-Fi
 dan robot tetap dapat di-*arm* lewat `a` atau Blynk.
 
 ### 10.3 Kendali jarak jauh via Blynk (opsional)
@@ -789,9 +873,9 @@ butuh akun, token, maupun file rahasia. Untuk mengaktifkan:
 3. Ubah `#define BLYNK_ENABLED 0` menjadi `1` di `include/config.h`.
 4. `pio run -t upload`.
 
-File `include/blynk_secrets.h` sudah masuk `.gitignore` — token adalah
+File `include/blynk_secrets.h` sudah masuk `.gitignore`. Token adalah
 "password" robot dan tidak boleh ikut ter-*commit*.
-`platformio.ini` sudah menarik `blynkkk/Blynk @ ^1.4.0`; dengan flag 0
+`platformio.ini` sudah menarik `blynkkk/Blynk @ ^1.4.0`. Dengan flag 0
 library tersebut tidak ikut dikompilasi, sehingga build bawaan tetap
 sekitar 30,0 % RAM / 26,8 % flash.
 
@@ -811,18 +895,18 @@ Susunan widget yang disarankan: **Joystick** untuk `V0`/`V1` (sumbu Y =
 *lean*, sumbu X = *yaw*), **Switch** untuk `V2`, dan empat **Value Display**
 untuk telemetri. Joystick mengirim nilai terus-menerus selama disentuh,
 sehingga cocok dengan *dead-man timer*. Pastikan min/max datastream di
-konsol sama dengan tabel di atas — joystick menskalakan posisinya ke rentang
+konsol sama dengan tabel di atas, joystick menskalakan posisinya ke rentang
 itu, bukan mengirim −1…1.
 
 Keamanan yang berlaku:
 
 * Nilai `V0`/`V1` hanya di-*replay* selama **1,2 detik** sejak update
   terakhir. Setelah itu `RC_TIMEOUT_MS` 400 ms membuat *lean* dan *yaw*
-  meluruh ke nol — robot berhenti mendorong, bukan terus menikung.
+  meluruh ke nol, robot berhenti mendorong, bukan terus menikung.
 * Switch `V2` memanggil `shared::requestArm()`, jadi aturan *arm* yang sama
-  berlaku: kemiringan < `ARM_TILT_DEG` 10°, laju < `ARM_RATE_DPS` 8 °/s,
-  dan filter sudah menyatu dengan akselerometer
-  (`ZERO_MAX_DISAGREE_DEG` 1,5°).
+  berlaku: rata-rata kemiringan atas jendela 2 detik < `ARM_TILT_DEG` 10°,
+  sebaran sudut < `HOLD_MAX_SPREAD_DEG` 3°, dan tidak ada gaya selain
+  gravitasi (`ARM_AMAG_MIN..MAX` 0,70–1,30 g).
 * Firmware **tidak** memanggil `syncVirtual(V0/V1/V2)` saat konek. Kalau
   dipanggil, nilai terakhir yang tersimpan di cloud akan diputar ulang dan
   bisa mem-*arm* robot saat boot. Yang dikirim balik hanya status *arm*
@@ -833,9 +917,9 @@ Keamanan yang berlaku:
 
 Telemetri dikirim 2 Hz ke empat pin (8 tulis/detik, di bawah batas
 `BLYNK_MSG_LIMIT` 15/detik). Latensi perintah internet biasanya
-100–500 ms; itu sebabnya Blynk hanya untuk *setpoint* dan tidak pernah
+100–500 ms. Itu sebabnya Blynk hanya untuk *setpoint* dan tidak pernah
 untuk loop keseimbangan. Dengan flag aktif, build sedikit lebih besar
-daripada build bawaan karena pustaka Blynk ikut dikompilasi; ukur ulang
+daripada build bawaan karena pustaka Blynk ikut dikompilasi. Ukur ulang
 dengan `pio run` bila angka RAM/flash perlu dilaporkan.
 
 ### 10.4 HTTP API
@@ -845,7 +929,7 @@ dengan `pio run` bila angka RAM/flash perlu dilaporkan.
 | `GET /` | dashboard pemantauan |
 | `GET /drive` | halaman joystick |
 | `GET /api/state` | snapshot JSON, di-*poll* 4 Hz oleh dashboard |
-| `GET /api/log` | unduh `trace.csv` dari LittleFS; `?erase=1` menghapus setelah unduh |
+| `GET /api/log` | unduh `trace.csv` dari LittleFS. `?erase=1` menghapus setelah unduh |
 | `GET /api/scan` | pindai bus I2C, balas alamat yang menjawab |
 | `GET /api/cmd?c=a` | jalankan perintah konsol, balas teks |
 | `GET /api/drive?l=3&y=0` | *stream* gerak: *lean* ° dan *yaw* °/s |
@@ -860,17 +944,18 @@ curl "http://192.168.4.1/api/drive?l=2.5&y=0"
 | Perintah | Aksi |
 |---|---|
 | `a` / `d` | *arm* / *disarm* |
-| `z` | nol-kan *setpoint* (kemiringan sekarang = tegak). Ditolak bila robot masih bergerak atau filter belum menyatu — lihat `ZERO_MAX_RATE_DPS` / `ZERO_MAX_DISAGREE_DEG`. **Otomatis tersimpan ke flash** |
-| `t1.5` | *setpoint* +1,5°; `t` tanpa argumen hanya menanyakan nilai sekarang |
+| `y` | tampilkan arah loop; `y!` membaliknya. Ini saklar yang memperbaiki "robot melaju menjauhi arah jatuh". Trim otomatis di-reset. **Tersimpan ke flash lewat `S`** |
+| `z` | nol-kan *setpoint* (kemiringan sekarang = tegak). Ditolak bila robot benar-benar bergerak; dinilai atas jendela 2 detik, bukan sesaat. Lihat `HOLD_MAX_SPREAD_DEG` / `HOLD_MAX_TREND_DEG`. **Otomatis tersimpan ke flash** |
+| `t1.5` | *setpoint* +1,5°. `t` tanpa argumen hanya menanyakan nilai sekarang |
 | `c` | kalibrasi ulang giroskop (pegang diam) |
 | `s` | *dump* status (mode, pitch, gain, `i_limit`, jitter) |
-| `p0.35` / `i1.2` / `k0.006` | ubah `Kp` / `Ki` / `Kd` langsung; `p`/`i`/`k` tanpa argumen = query |
-| `j0.045` / `w25` / `f0.35` | ubah *kick* / *slew* / τ filter; tanpa argumen = query |
-| `m0.3` | uji motor *open loop* 30 % selama 3 detik; `m` menghentikan |
-| `n0.05` | ubah batas integral langsung (*live*) — `PID_I_LIMIT`; tanpa argumen = query |
+| `p0.35` / `i1.2` / `k0.006` | ubah `Kp` / `Ki` / `Kd` langsung. `p`/`i`/`k` tanpa argumen = query |
+| `j0.045` / `w25` / `f0.35` | ubah *kick* / *slew* / τ filter. Tanpa argumen = query |
+| `m0.3` | uji motor *open loop* 30 % selama 3 detik. `m` menghentikan |
+| `n0.05` | ubah batas integral langsung (*live*), `PID_I_LIMIT`. Tanpa argumen = query |
 | `l` / `l0` | *dump* flight log dari LittleFS / hapus rekaman |
 | `S` | simpan *trim* + seluruh gain ke flash (NVS). Bertahan setelah listrik mati |
-| `!` | hapus pengaturan tersimpan; reboot untuk kembali ke bawaan `config.h` |
+| `!` | hapus pengaturan tersimpan. Reboot untuk kembali ke bawaan `config.h` |
 | `v` | aktif/matikan stream Serial Plotter |
 | `r` | aktif/matikan baris `raw:` (`ax,ay,az` dalam g) untuk cek pemasangan IMU |
 | `x` | matikan Wi-Fi (robot tetap berjalan) |
@@ -880,7 +965,7 @@ curl "http://192.168.4.1/api/drive?l=2.5&y=0"
 
 Sebelumnya `s_trim` dan seluruh gain hanya hidup di RAM: setiap siklus daya
 mengembalikan *setpoint* ke `0`, sehingga robot dengan titik seimbang +1,6°
-selalu memegang galat 1,6° — pada `Kp` 0,22 itu berarti dorongan maju tetap
+selalu memegang galat 1,6°, pada `Kp` 0,22 itu berarti dorongan maju tetap
 sebesar 0,35 *duty*. Operator men-`z` ulang, berhasil, mematikan robot, dan
 besoknya salah lagi.
 
@@ -888,11 +973,11 @@ Sekarang disimpan di NVS (`src/persist.cpp`), satu blob berversi:
 
 | Disimpan | Tidak disimpan (sengaja) |
 |---|---|
-| *trim* / *setpoint*, `Kp`, `Ki`, `Kd`, `i_limit`, *kick*, *slew*, *tau* | bias giroskop (diukur ulang tiap boot — MPU6500 *drift* terhadap suhu) |
+| *trim* / *setpoint*, `Kp`, `Ki`, `Kd`, `i_limit`, *kick*, *slew*, *tau* | bias giroskop (diukur ulang tiap boot, MPU6500 *drift* terhadap suhu) |
 | | `s_lean` (offset joystick): *lean* yang tersimpan akan menjalankan robot sebelum ada yang menyentuh kendali |
 
 - `z` dan `t` **langsung** menyimpan. `z` ditunda ~150 ms karena *control
-task* yang memegang `s_trim` baru menyatukannya pada *tick* berikutnya —
+task* yang memegang `s_trim` baru menyatukannya pada *tick* berikutnya,
 menyimpan seketika akan mencatat nilai **sebelum** di-nol-kan.
 - `S` menyimpan eksplisit. Gain **tidak** disimpan otomatis per perubahan:
   *auto-tuner* menulis ketujuh knob sebelum tiap percobaan, jadi itu berarti
@@ -906,13 +991,13 @@ dipasang: blob rusak jauh lebih mungkin daripada *kick* 50 *duty* yang
 disarankan, dan mode kegagalan bila diterima adalah robot yang meluncur
 sendiri saat boot.
 
-Penulisan flash **tidak pernah** terjadi di *control task* 250 Hz —
+Penulisan flash **tidak pernah** terjadi di *control task* 250 Hz.
 `persist::service()` dipanggil dari `telemetry::poll()` di *loop task*,
 karena satu penulisan flash mencabut *cache* dari kedua inti.
 
 ### 10.5.2 Laju pembaruan dasbor
 
-Kontroler berjalan 250 Hz dari IMU 376 Hz, tetapi dasbor **tidak** — dan itu
+Kontroler berjalan 250 Hz dari IMU 376 Hz, tetapi dasbor **tidak**, dan itu
 disengaja. `poll()` sekarang satu permintaan dalam penerbangan pada satu
 waktu, 4 Hz (`POLL_MS` 250), berhenti saat tab disembunyikan, dan mundur ke
 1 detik setelah gagal.
@@ -942,18 +1027,18 @@ Format 12 kolom: `t_ms,pitch,accPitch,rate,sp,out,L,R,yaw,roll,gx,mode`.
 perekam juga menulis saat DISARMED, dan hasilnya dua kali buruk.
 
 1. Barisnya tidak berguna. Satu dump pernah berisi 9758 baris dan
-   **semuanya** mode `D` — tidak ada satu pun yang menunjukkan robot
+   **semuanya** mode `D`, tidak ada satu pun yang menunjukkan robot
    benar-benar menyeimbang.
 2. Setiap flush LittleFS mematikan *cache* flash untuk **kedua** inti,
    jadi loop task berhenti ~450 ms setiap 500 ms. `handleClient()` hidup
    di loop task yang sama, sehingga `/api/state` butuh ~0,45 s pada robot
-   yang cuma diparkir — sementara loop kontrol tetap 250 Hz dan tidak
+   yang cuma diparkir, sementara loop kontrol tetap 250 Hz dan tidak
    pernah terlambat. Yang kelaparan adalah web server, bukan kendali.
 
 Sekarang: rekam saat ARMED/FAILSAFE, tambah ekor `FLIGHTLOG_TAIL_MS`
 (1,5 s) supaya jatuh atau *disarm* ikut terekam, lalu berhenti. Saat
 idle file tetap 0 byte. Pengurasan buffer tetap berjalan sampai habis
-(dengan cadence 100 ms bila ada tumpukan, 500 ms bila tidak) — tanpa itu
+(dengan cadence 100 ms bila ada tumpukan, 500 ms bila tidak). Tanpa itu
 trial panjang akan kehilangan paruh keduanya, karena 48 kB butuh ~3 s
 untuk turun sedangkan jendela ekornya hanya 1,5 s.
 
@@ -972,7 +1057,7 @@ python cad/generate.py          # STL + preview chassis
 1. Robot penyeimbang dua roda berhasil direalisasikan dengan ESP32-S3,
    MPU6050, dan DRV8833, menggunakan kendali PID sudut yang ditambah
    redaman yaw.
-2. Pemisahan tugas FreeRTOS — IMU di core 1, kendali di core 0 — membuat
+2. Pemisahan tugas FreeRTOS, IMU di core 1, kendali di core 0, membuat
    loop kendali 250 Hz tetap deterministik walaupun web server dan Wi-Fi
    berjalan di core yang sama dengan tugas *housekeeping*.
 3. Pada **simulasi historis** berbasis model tanaman V3.6 (massa 352 g,
@@ -980,7 +1065,7 @@ python cad/generate.py          # STL + preview chassis
    hasil dari jatuh dalam 0,148 detik menjadi seimbang dengan *settle*
    0,08 detik serta pemulihan 15°. Angka itu bukan pengukuran robot dan
    model `sim/` belum disinkronkan dengan gain firmware sekarang
-   (0,120 / 0,030 / 0,012); tuning akhir dilakukan di robot.
+   (0,120 / 0,030 / 0,012). Tuning akhir dilakukan di robot.
 4. Keterbatasan utama adalah ketiadaan encoder: robot dapat menyeimbangkan
    diri dan mengatur laju putar, tetapi tidak dapat menahan posisi atau
    kecepatan tetap.
@@ -988,7 +1073,7 @@ python cad/generate.py          # STL + preview chassis
    tanpa memerlukan laptop di lantai.
 6. Kendali jarak jauh tersedia dalam dua jalur: dashboard AP lokal
    (latensi ~10 ms) dan Blynk Cloud (opsional, latensi 100–500 ms). Keduanya
-   hanya menulis *setpoint*; loop keseimbangan tetap 100 % lokal.
+   hanya menulis *setpoint*. Loop keseimbangan tetap 100 % lokal.
 
 ### Saran pengembangan
 
@@ -1005,20 +1090,20 @@ python cad/generate.py          # STL + preview chassis
 ## 12. Referensi
 
 1. BalanceBot Project Documentation. *Spesifikasi Mekanik BalanceBot V3.6
-   (+ revisi spacer)*, 10 Desember 2026 —
+   (+ revisi spacer)*, 10 Desember 2026.
    [`docs/Spesifikasi_Mekanik_BalanceBot_V3_6.pdf`](docs/Spesifikasi_Mekanik_BalanceBot_V3_6.pdf).
 2. Espressif Systems. *ESP32-S3 Technical Reference Manual*.
 3. InvenSense. *MPU-6000/MPU-6050 Register Map and Descriptions*.
 4. Texas Instruments. *DRV8833 Dual H-Bridge Motor Driver Datasheet*.
-5. Arduino-ESP32 Core Documentation — LEDC, FreeRTOS, Wi-Fi.
-6. Dokumentasi PlatformIO — *Project Configuration* dan *Unit Testing*.
+5. Arduino-ESP32 Core Documentation: LEDC, FreeRTOS, Wi-Fi.
+6. Dokumentasi PlatformIO: *Project Configuration* dan *Unit Testing*.
 7. Catatan teknis proyek: [`docs/WIRING.md`](docs/WIRING.md),
    [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
    [`sim/README.md`](sim/README.md), [`cad/design_notes.md`](cad/design_notes.md).
 
 ---
 
-### Lampiran — daftar gambar
+### Lampiran: daftar gambar
 
 | Gambar | File |
 |---|---|
@@ -1029,5 +1114,5 @@ python cad/generate.py          # STL + preview chassis
 | Respons gangguan | `assets/grafik_respons.png` |
 | Peta stabilitas | `assets/peta_stabilitas.png` |
 | Render chassis | `assets/chassis_iso.png` |
-| Foto robot | *`assets/foto_robot.jpg` — diisi setelah pengujian* |
+| Foto robot | *`assets/foto_robot.jpg`, diisi setelah pengujian* |
 

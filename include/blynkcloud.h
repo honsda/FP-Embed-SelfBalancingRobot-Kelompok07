@@ -1,17 +1,12 @@
 #pragma once
 #include <Arduino.h>
 
-/* =====================================================================
- *  Blynk cloud link.
+/* Blynk cloud link, gated by BLYNK_ENABLED. With the flag at 0 every
+ * function is an inline stub, so callers need no #if of their own.
  *
- *  Optional, compile-time gated by BLYNK_ENABLED in config.h. When the
- *  flag is 0 every function below is an inline stub, so main.cpp and
- *  webui.cpp do not need their own #if around the calls.
- *
- *  The module is deliberately dumb: it translates Blynk datastreams into
- *  control::setDrive() / shared::requestArm() and publishes telemetry
- *  back. It never touches the PID, the motors or the IMU.
- * ===================================================================== */
+ * The module is deliberately dumb: it maps datastreams to
+ * control::setDrive() / shared::requestArm() and publishes telemetry. It
+ * never touches the PID, the motors or the IMU. */
 
 namespace blynkcloud {
 

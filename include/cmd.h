@@ -1,17 +1,12 @@
 #pragma once
 #include <Arduino.h>
 
-/* =====================================================================
- *  One command language, two transports.
+/* One command language, two transports: serial console and web dashboard
+ * send identical strings. Commands return their reply text instead of
+ * printing, so the caller can be Serial or an HTTP response.
  *
- *  The serial console and the web dashboard send the exact same strings,
- *  so there is no chance of the two drifting apart. Commands return their
- *  reply text instead of printing it, which keeps the caller free to be
- *  Serial, an HTTP response, or anything else.
- *
- *  Note: this runs on core 1 at low priority. It is never called from the
- *  control task, so String allocations here cannot touch the balance loop.
- * ===================================================================== */
+ * Runs on core 1 at low priority, never in the control task, so the String
+ * allocations here cannot touch the balance loop. */
 
 namespace cmd {
 

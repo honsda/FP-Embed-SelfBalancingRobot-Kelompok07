@@ -1,18 +1,13 @@
 #pragma once
 #include <Arduino.h>
 
-/* =====================================================================
- *  DRV8833 channel driver.
- *
- *  Truth table used here (per channel):
- *     IN1 = PWM, IN2 = 0   -> forward, coasts during the off-time
- *     IN1 = 0,  IN2 = PWM  -> reverse, coasts during the off-time
- *     IN1 = 0,  IN2 = 0    -> coast (high-Z)
- *     IN1 = 1,  IN2 = 1    -> brake
- *
- *  Sign/magnitude PWM keeps switching losses low and gives smooth slow
- *  motion instead of the buzz you get from locked-antiphase drive.
- * ===================================================================== */
+/* DRV8833 channel driver. Per channel:
+ *   IN1 = PWM, IN2 = 0   forward, coasts in the off-time
+ *   IN1 = 0,  IN2 = PWM  reverse, coasts in the off-time
+ *   IN1 = 0,  IN2 = 0    coast (high-Z)
+ *   IN1 = 1,  IN2 = 1    brake
+ * Sign/magnitude PWM keeps switching losses low and avoids the buzz of
+ * locked-antiphase drive at slow speed. */
 
 class Motor {
  public:

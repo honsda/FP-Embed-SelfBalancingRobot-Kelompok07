@@ -8,29 +8,22 @@
 #include "pid.h"  // clampf()
 #include "state.h"
 
-/* =====================================================================
- *  MPU6050 over raw I2C.
+/* MPU6050 over raw I2C: fixed sample rate, DLPF and optional data-ready
+ * interrupt, without a library.
  *
- *  Why not a library: we need a specific sample rate, a specific DLPF,
- *  and the data-ready interrupt. Doing it by hand is ~40 lines and keeps
- *  the 500 Hz path predictable.
+ * Axis convention - restored to the build that actually balanced (00c82fc).
+ * The wheel axle is parallel to chip Y, so gravity swings in the Y-Z plane:
+ *   1 -> pitch = atan2(ay, az), rate = gy   (default, this chassis)
+ *   0 -> pitch = atan2(-ax, ...), rate = gx (legacy mount)
  *
- *  AXIS CONVENTION - V3.6 mechanical spec
- *
- *  The chassis datum is "X sejajar sumbu roda, Y arah depan-belakang,
- *  Z vertikal": X runs along the wheel axle, Y is front-back (the balance
- *  axis) and Z is up. The balance tilt is therefore measured in the Y-Z
- *  plane, i.e. pitch comes from the accelerometer's Y/response and the
- *  gyro's Y rate - NOT the X pair. Using X here is the classic
- *  "robot drives away from the fall" bug.
- *
- *  IMU_BALANCE_AXIS_Y in config.h selects the pair:
- *     1  (default)  +Y = front  ->  pitch = atan2(ay, az), rate = gy
- *     0             +X = front  ->  pitch = atan2(-ax, ...), rate = gx
- *
- *  ``IMU_PITCH_SIGN`` flips the resulting tilt sense if the module is
- *  mounted upside-down; ``IMU_YAW_SIGN`` does the same for yaw.
- * ===================================================================== */
+ * DO NOT try to re-derive this from the chip datasheet axes. The orientation
+ * of the module on the chassis is a physical fact that no static analysis can
+ * recover, and two separate attempts to "correct" it from the datasheet
+ * produced a sign-flipped angle and an uncontrollable robot. The comment that
+ * used to be here claimed atan2(+ax, az) on the strength of that reasoning;
+ * it was wrong. If the robot drives away from the fall, the lever is `y`
+ * (live loop-direction switch), not this function.
+ */
 
 namespace {
 
@@ -56,39 +49,38 @@ TaskHandle_t  s_task  = nullptr;
 volatile bool s_ready = false;
 
 volatile bool s_calibReq = false;
-volatile bool s_zeroReq  = false;
 
 float s_bias[3]   = {0, 0, 0};  // gyro bias, dps, x/y/z
-float s_pitchZero = 0.0f;
+
+/* The mounting sign is a RUNTIME value, not a compile-time constant, because
+ * getting it wrong inverts the control loop and the only way to tell is to put
+ * the robot on the floor and watch which way it drives. A reflash cycle per
+ * guess is a bad trade. The `y` command flips it live. */
+float s_pitchSign = IMU_PITCH_SIGN;
+float s_pitchOffset = IMU_PITCH_OFFSET_DEG;
 
 float s_pitch  = 0.0f;
 float s_roll   = 0.0f;
 float s_lastDt = 0.001f;
-/* Complementary-filter time constant, live-tunable (see imu::setFilterTau).
- * Large tau = trust the gyro, small tau = trust the accelerometer. This is
- * the single most important knob on this chassis: the accelerometer feels
- * the cart's own acceleration, so a small tau feeds the controller's own
- * output back into its angle estimate. */
+/* Complementary-filter time constant, live-tunable. Large tau trusts the
+ * gyro, small tau trusts the accelerometer (and feeds back cart motion). */
 float s_lpfTau = IMU_LPF_TAU_S;
 
 uint32_t s_seq    = 0;
 uint32_t s_misses = 0;
 uint8_t  s_whoAmI = 0;
 
-/* Set by the ISR the first time INT actually pulses. If it is still false
- * after calibration, the INT wire is missing and we are polling. */
+/* Set by the ISR on the first real INT pulse. Still false after calibration
+ * means the wire is missing and the task is polling. */
 volatile bool s_irqSeen = false;
 
-/* Safety-net timeout for the data-ready wait. When the INT wire is fitted
- * the notification wakes us long before this; when it is not, the timeout
- * IS the sample clock, so it must be one sample period and not three -
- * otherwise polling mode runs at ~125 Hz instead of ~400 Hz. */
+/* Timeout for the data-ready wait. With no INT wire this is the sample
+ * clock, so it must be one sample period, not three. */
 constexpr uint32_t kSampleMs = 1000u / (uint32_t)IMU_SAMPLE_HZ;
 constexpr TickType_t kWaitTicks = pdMS_TO_TICKS(kSampleMs);
 
-/* Calibration uses the same period. The old 10 ms wait made the 800-sample
- * average take 8 s on a board without the INT wire, which blew through the
- * 6 s waitReady() budget and printed a scary "calibration timed out". */
+/* Same period: a 10 ms wait made the 800-sample average miss the 6 s
+ * waitReady() budget on boards without the INT wire. */
 constexpr TickType_t kCalibWaitTicks = pdMS_TO_TICKS(kSampleMs);
 
 /* ----------------------------- I2C ----------------------------- */
@@ -123,32 +115,43 @@ bool readRaw(Raw& r) {
 
 /* --------------------------- ISR --------------------------- */
 
+#if IMU_USE_INT
 void IRAM_ATTR onDataReady() {
   s_irqSeen = true;
   BaseType_t woken = pdFALSE;
   if (s_task) vTaskNotifyGiveFromISR(s_task, &woken);
   portYIELD_FROM_ISR(woken);
 }
+#endif
 
 /* ---------------------- calibration ---------------------- */
 
-/* Accelerometer tilt and gyro rate for the selected balance axis.  Keeping
- * this in one place means the calibration seed and the running filter can
- * never disagree about which axis is "forward". */
+/* Accelerometer tilt and gyro rate for the selected balance axis. Kept in
+ * one place so the calibration seed and the running filter agree. */
 inline void axisTilt(const float ax, const float ay, const float az,
                      const float gx, const float gy,
-                     float& accPitch, float& accRoll, float& rate) {
+                     float& accPitch, float& accRoll, float& rate,
+                     float& rollRate) {
 #if IMU_BALANCE_AXIS_Y
-  /* +Y forward: level = ay ~ 0, az ~ +1 g.  Tipping forward makes ay
-   * positive, so pitch rises with the fall. */
+  /* Restored to the known-good pairing (commit 00c82fc). Do not "improve"
+   * this by reasoning about chip axes: the orientation of the module on the
+   * chassis is a physical fact that no static analysis can recover, and two
+   * attempts to derive it from the datasheet axes produced a sign-flipped
+   * angle and an uncontrollable robot. This pairing is the one that balanced.
+   *
+   *   +Y forward: level = ay ~ 0, az ~ +1 g. Tipping forward makes ay
+   *   positive, so pitch rises with the fall.
+   */
   accPitch = atan2f( ay, az) * RAD_TO_DEG;
   accRoll  = atan2f(-ax, sqrtf(ay * ay + az * az)) * RAD_TO_DEG;
   rate     = gy;
+  rollRate = gx;
 #else
   /* +X forward (legacy mount): level = ax ~ 0, az ~ +1 g. */
   accPitch = atan2f(-ax, sqrtf(ay * ay + az * az)) * RAD_TO_DEG;
   accRoll  = atan2f( ay, az) * RAD_TO_DEG;
   rate     = gx;
+  rollRate = gy;
 #endif
 }
 
@@ -187,25 +190,28 @@ bool calibrateGyro() {
     s_bias[i] = (float)(sum[i] / n);
   }
 
-  /* Seed the filter from the accelerometer so we do not have to wait for
-   * the complementary filter to converge. */
+  /* Seed the filter from the accelerometer instead of waiting for it to
+   * converge. The seed needs the same mounting sign as the running filter,
+   * or auto-arm decides during the wrong transient. */
   Raw r;
   if (readRaw(r)) {
     const float ax = r.ax / ACCEL_LSB_PER_G;
     const float ay = r.ay / ACCEL_LSB_PER_G;
     const float az = r.az / ACCEL_LSB_PER_G;
-    float seedPitch, seedRoll, seedRate;
-    axisTilt(ax, ay, az, 0.0f, 0.0f, seedPitch, seedRoll, seedRate);
-    /* The running filter applies IMU_PITCH_SIGN to both the accelerometer
-     * term and the gyro integration; the seed must use the same sign or
-     * the complementary filter starts from the wrong side and takes ~1 s
-     * to converge (which is when auto-arm is trying to make a decision). */
-    s_pitch = seedPitch * IMU_PITCH_SIGN;
+    float seedPitch, seedRoll, seedRate, seedRollRate;
+    axisTilt(ax, ay, az, 0.0f, 0.0f, seedPitch, seedRoll, seedRate, seedRollRate);
+    s_pitch = seedPitch * s_pitchSign;
     s_roll  = seedRoll;
   }
 
   Serial.printf("[imu] gyro bias  x=%+.2f  y=%+.2f  z=%+.2f dps  (%s)\n",
                 s_bias[0], s_bias[1], s_bias[2], still ? "still" : "MOVED!");
+  if (!still) {
+    Serial.println("[imu] WARN: the robot moved during calibration - the "
+                   "balance-axis bias is probably wrong. Hold it still and "
+                   "send `c`, or just let it stand: the residual is learned "
+                   "away automatically while it is disarmed and not moving.");
+  }
   return still;
 }
 
@@ -220,10 +226,10 @@ void task(void*) {
 
   for (;;) {
     if (s_calibReq) { s_calibReq = false; calibrateGyro(); }
-    if (s_zeroReq)  { s_zeroReq = false; s_pitchZero = s_pitch; }
 
-    /* Blocked on the data-ready IRQ. The timeout is only a safety net for
-     * a dead INT line - we still sample, just at a lower rate. */
+    /* With IMU_USE_INT 1 this blocks until the data-ready IRQ; with it 0 the
+     * timeout paces the poll and s_misses counts those timer wakes. Either
+     * way we sample, just not always on the sensor's own clock. */
     if (xTaskNotifyWait(0, 0, nullptr, kWaitTicks) != pdTRUE) {
       s_misses++;
     }
@@ -249,27 +255,27 @@ void task(void*) {
     const float gy = r.gy / GYRO_LSB_PER_DPS - s_bias[1];
     const float gz = r.gz / GYRO_LSB_PER_DPS - s_bias[2];
 
-    float accPitch, accRoll, gyroRate;
-    axisTilt(ax, ay, az, gx, gy, accPitch, accRoll, gyroRate);
-    /* Apply the mounting sign once, here, so the filter state, the
-     * published pitch and the gyro rate can never disagree. */
-    accPitch *= IMU_PITCH_SIGN;
-    gyroRate *= IMU_PITCH_SIGN;
+    float accPitch, accRoll, gyroRate, rollRate;
+    axisTilt(ax, ay, az, gx, gy, accPitch, accRoll, gyroRate, rollRate);
+    /* Apply the mounting sign once so filter, published pitch and rate agree. */
+    accPitch *= s_pitchSign;
+    gyroRate *= s_pitchSign;
 
-    /* Complementary filter: trust the gyro over the short term, let the
-     * accelerometer pull out the drift over IMU_LPF_TAU_S. */
+    /* Complementary filter: gyro short-term, accelerometer removes drift. */
     const float alpha = s_lpfTau / (s_lpfTau + dt);
-    s_pitch = alpha * (s_pitch + IMU_PITCH_SIGN * gy * dt) +
+    s_pitch = alpha * (s_pitch + s_pitchSign * gy * dt) +
               (1.0f - alpha) * accPitch;
-    s_roll  = alpha * (s_roll + gx * dt) + (1.0f - alpha) * accRoll;
+    s_roll  = alpha * (s_roll + rollRate * dt) + (1.0f - alpha) * accRoll;
 
+    /* The fused angle is kept in raw sensor units; the mount offset is
+     * subtracted only on the way out. Doing it here rather than inside the
+     * filter means `o<deg>` takes effect instantly and needs no filter
+     * surgery. */
     ImuState st;
-    st.pitch     = s_pitch - s_pitchZero;
-    /* Accelerometer-only tilt, with the same zero as `pitch`. The two drift
-     * apart whenever the chassis accelerates, because the accelerometer
-     * feels the cart's own motion - that difference is the tell-tale of the
-     * feedback leak in the flight trace. */
-    st.accPitch  = accPitch - s_pitchZero;
+    st.pitch     = s_pitch - s_pitchOffset;
+    /* Accelerometer-only tilt. `pitch` lags it by IMU_LPF_TAU_S, so the
+     * difference feeds the controller's settled test and the dashboard. */
+    st.accPitch  = accPitch - s_pitchOffset;
     st.pitchRate = gyroRate;
     st.roll      = s_roll;
     st.yawRate   = gz;
@@ -318,6 +324,34 @@ namespace imu {
 
 void  setFilterTau(float s) { s_lpfTau = clampf(s, 0.05f, 10.0f); }
 float filterTau() { return s_lpfTau; }
+
+void nudgeRateBias(float measuredRateDps, float gain) {
+  /* Derive the sign instead of guessing it.
+   *
+   *   published = SIGN * (raw - b)
+   *   d(published)/d(b) = -SIGN
+   *
+   * To move `published` toward zero by g*measured we need
+   *
+   *   -SIGN * db = -g * measured   =>   db = SIGN * g * measured
+   *
+   * (1/SIGN == SIGN for a +/-1 sign.) Getting this backwards does not merely
+   * fail to help - it drives the bias the wrong way every update and the
+   * residual grows without bound, so the robot develops a huge standing lean.
+   * Clamp each step so one wild reading cannot swing the estimate. */
+  const float step = clampf(s_pitchSign * gain * measuredRateDps,
+                            -0.5f, 0.5f);
+  /* Index follows the balance axis: axisTilt() feeds the pitch rate from gy
+   * when the wheels are parallel to chip Y, from gx otherwise. Correcting the
+   * wrong axis would silently bias the roll estimate instead. */
+#if IMU_BALANCE_AXIS_Y
+  constexpr int kAxis = 1;
+#else
+  constexpr int kAxis = 0;
+#endif
+  s_bias[kAxis] = clampf(s_bias[kAxis] + step, -GYRO_BIAS_LIMIT_DPS,
+                         GYRO_BIAS_LIMIT_DPS);
+}
 
 int scan(uint8_t* out, int max) {
   int n = 0;
@@ -388,14 +422,22 @@ bool begin(bool verbose) {
 }
 
 void startTask() {
+#if IMU_USE_INT
   pinMode(PIN_IMU_INT, INPUT);
+#endif
 
   xTaskCreatePinnedToCore(task, "imu", STACK_IMU, nullptr, PRIO_IMU,
                           &s_task, CORE_INPUT);
 
+#if IMU_USE_INT
   /* INT_ENABLE last: nothing can fire before the task exists. */
   writeReg(R_INT_ENABLE, 0x01);
   attachInterrupt(digitalPinToInterrupt(PIN_IMU_INT), onDataReady, RISING);
+#else
+  /* No INT line: leave the sensor's data-ready interrupt disabled so the
+   * INT pin stays quiet, and let the task's own timeout pace it. */
+  writeReg(R_INT_ENABLE, 0x00);
+#endif
 }
 
 bool waitReady(uint32_t timeoutMs) {
@@ -408,22 +450,59 @@ bool waitReady(uint32_t timeoutMs) {
 }
 
 void requestCalibration() { s_calibReq = true; }
-void requestZeroPitch()   { s_zeroReq = true; }
+
+/* Flip the loop direction. The fused angle is negated in place so the
+ * estimate does not have to re-converge from scratch, and the caller is
+ * responsible for re-zeroing the trim (the old trim was latched against the
+ * opposite sign). Safe to call while the IMU task is running: s_pitch is a
+ * single aligned float and the worst case is one sample taken in the old
+ * frame. */
+void setPitchSign(float v) {
+  const float s = (v < 0.0f) ? -1.0f : 1.0f;
+  if (s == s_pitchSign) return;
+  s_pitchSign = s;
+  s_pitch = -s_pitch;
+  /* The offset was measured against the old sign, so it no longer means
+   * anything. Clear it: the operator must re-zero, which they have to do
+   * anyway because the trim is reset below. */
+  s_pitchOffset = 0.0f;
+  /* The bias is stored in RAW gyro units (before the sign is applied), so it
+   * does NOT need negating - only the published angle does. */
+}
+
+void setPitchOffset(float deg) {
+  s_pitchOffset = clampf(deg, -180.0f, 180.0f);
+}
+float pitchOffset() { return s_pitchOffset; }
+
+float pitchSign() { return s_pitchSign; }
+
+float gyroBiasDps() {
+#if IMU_BALANCE_AXIS_Y
+  return s_bias[1];
+#else
+  return s_bias[0];
+#endif
+}
 
 void printInfo() {
   const ImuState st = shared::imuSnapshot();
   Serial.printf("[imu] WHO_AM_I=0x%02X  rate=%d Hz  dt=%.2f ms  "
-                "irq_misses=%lu\n",
+                "wait_timeouts=%lu\n",
                 s_whoAmI, IMU_SAMPLE_HZ, s_lastDt * 1000.0f,
                 (unsigned long)s_misses);
   Serial.printf("[imu] pitch=%+.2f deg  rate=%+.1f dps  seq=%lu\n",
                 st.pitch, st.pitchRate, (unsigned long)st.seq);
 
   if (!s_irqSeen) {
+#if IMU_USE_INT
     Serial.println("[imu] WARN: no INT pulse seen - is GPIO10 wired to the "
                    "MPU6050 INT pin?");
     Serial.println("[imu]       running in POLLING mode (still works, but "
                    "sampling is not locked to the sensor)");
+#else
+    Serial.println("[imu] no INT pin (IMU_USE_INT 0) - timer-paced polling");
+#endif
   }
 }
 

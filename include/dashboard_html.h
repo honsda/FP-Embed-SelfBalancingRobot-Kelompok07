@@ -127,7 +127,7 @@ static const char DASHBOARD_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
   </section>
 
   <section class="card wide">
-    <div class="k">PITCH &mdash; last 24 s</div>
+    <div class="k">PITCH &mdash; last 60 s</div>
     <canvas id="scope"></canvas>
   </section>
 
@@ -158,6 +158,7 @@ static const char DASHBOARD_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
         <div class="bar"><span id="bgz"></span></div></div>
     </div>
     <div class="stats" style="margin-top:16px">
+      <div class="stat"><span class="k">ACC TILT</span><b id="acc">&mdash;</b></div>
       <div class="stat"><span class="k">ROLL</span><b id="roll">0.0&deg;</b></div>
       <div class="stat"><span class="k">YAW RATE</span><b id="yaw">0.0&deg;/s</b></div>
       <div class="stat"><span class="k">SAMPLE</span><b id="sdt">0.0ms</b></div>
@@ -182,6 +183,7 @@ static const char DASHBOARD_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
       <button class="arm"   onclick="send('a')">ARM</button>
       <button class="stop"  onclick="send('d')">DISARM</button>
       <button onclick="send('z')">ZERO</button>
+      <button onclick="send('S')">SAVE</button>
       <button onclick="send('c')">CALIBRATE</button>
       <button class="ghost" onclick="killWifi()">WIFI OFF</button>
     </div>
@@ -213,8 +215,8 @@ static const char DASHBOARD_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
     <div class="k" style="margin-top:14px">DRIVE MODEL</div>
     <div class="slider">
       <label>KICK</label>
-      <input type="range" id="kick" min="0" max="0.25" step="0.005" value="0.080">
-      <output id="kickv">0.080</output>
+      <input type="range" id="kick" min="0" max="0.25" step="0.005" value="0.045">
+      <output id="kickv">0.045</output>
     </div>
     <div class="slider">
       <label>SLEW</label>
@@ -223,8 +225,8 @@ static const char DASHBOARD_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
     </div>
     <div class="slider">
       <label>FILTER</label>
-      <input type="range" id="ftau" min="0.1" max="6" step="0.1" value="3.0">
-      <output id="ftauv">3.0s</output>
+      <input type="range" id="ftau" min="0.1" max="6" step="0.05" value="0.35">
+      <output id="ftauv">0.35s</output>
     </div>
   </section>
 
@@ -313,11 +315,13 @@ function render(s){
   axis("gz", "bgz", on ? s.gz : NaN, 250, 1, "&deg;/s");
 
   if(on){
+    $("acc").innerHTML   = (s.acc < 0 ? "" : "+") + s.acc.toFixed(2) + "&deg;";
     $("roll").innerHTML = (s.roll < 0 ? "" : "+") + s.roll.toFixed(1) + "&deg;";
     $("yaw").innerHTML  = (s.yaw < 0 ? "" : "+") + s.yaw.toFixed(1) + "&deg;/s";
     $("sdt").innerHTML  = s.imu_dt.toFixed(1) + "ms";
     $("seq").textContent = s.seq;
   }else{
+    $("acc").innerHTML   = "&mdash;";
     $("roll").innerHTML = "&mdash;";
     $("yaw").innerHTML  = "&mdash;";
     $("sdt").innerHTML  = "&mdash;";
@@ -397,16 +401,33 @@ function draw(){
   g.stroke();
 }
 
+/* One request in flight, 4 Hz, paused while the tab is hidden, 1 s backoff
+ * after a failure. Faster polling only queued stale replies on this AP. */
+const POLL_MS = 250;
+let inFlight = false;
+let pollTimer = null;
+
 async function poll(){
+  if (paused || inFlight) return;
+  inFlight = true;
   try{
     const s = await (await api("/api/state")).json();
     render(s);
     $("link").textContent = "LIVE";
     $("link").className = "pill ok";
+    schedule(POLL_MS);
   }catch(e){
     $("link").textContent = "LINK LOST";
     $("link").className = "pill err";
+    schedule(1000);
+  }finally{
+    inFlight = false;
   }
+}
+
+function schedule(ms){
+  clearTimeout(pollTimer);
+  pollTimer = setTimeout(poll, ms);
 }
 
 function bind(id, out, dec, prefix){
@@ -433,10 +454,10 @@ bind("ftau", "ftauv", 1, "fx");
 
 document.addEventListener("visibilitychange", () => {
   paused = document.hidden;
+  if (!paused) poll();     // resume immediately when the tab comes back
 });
 
 poll();
-setInterval(poll, 100);
 window.addEventListener("resize", draw);
 </script>
 </body>

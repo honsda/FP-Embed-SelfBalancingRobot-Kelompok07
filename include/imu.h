@@ -1,11 +1,9 @@
 #pragma once
 #include <Arduino.h>
 
-/* =====================================================================
- *  MPU6050 driver + attitude estimator.
- *  Runs on CORE_INPUT as a hard-real-time task, clocked by the
- *  MPU6050 data-ready interrupt (no polling delay, no timer jitter).
- * ===================================================================== */
+/* MPU6050 driver + attitude estimator, running on CORE_INPUT as a
+ * hard-real-time task. It can be clocked by the data-ready interrupt, but
+ * this build polls on a timer (IMU_USE_INT 0). */
 
 namespace imu {
 
@@ -33,14 +31,59 @@ bool waitReady(uint32_t timeoutMs);
  * queued to the sampling task. */
 void requestCalibration();
 
-/* Treat the current pitch as 0 deg (mechanical mounting offset). */
-void requestZeroPitch();
-
 /* Complementary-filter time constant in seconds. Large = trust the gyro.
  * Live-tunable so the loop can be re-tuned from the dashboard without a
  * reflash: the accelerometer feels the cart's own acceleration, so this is
  * the knob that decides whether the controller fights its own output. */
 void  setFilterTau(float s);
+
+/* Learn away the residual gyro bias on the balance axis.
+ *
+ * `measuredRateDps` is the PUBLISHED pitch rate (the one `/api/state` and the
+ * flight log report, mounting sign already applied) observed while the robot
+ * is provably not rotating. Since the true rate is then zero, whatever the
+ * gyro still reports IS the residual bias, and it is subtracted from the
+ * stored bias. `gain` in (0,1) sets how much of the observed residual to
+ * remove per call - keep it well below 1 so a single bad sample cannot swing
+ * the estimate.
+ *
+ * Why this matters more than it looks: the complementary filter turns a rate
+ * bias b into a permanent standing lean of b * IMU_LPF_TAU_S. A residual of
+ * 4.6 dps at tau 0.35 is a 1.6 deg lean - a robot that balances but creeps
+ * forward forever, with every gain looking "almost right". That is exactly
+ * the offset operators end up trying to cancel with `z` or with the trim.
+ *
+ * The bias is deliberately NOT persisted to NVS: an MPU6500's zero-rate
+ * offset moves with temperature, so a stored value from a cold boot is wrong
+ * an hour later. It is re-learned every session instead. */
+void nudgeRateBias(float measuredRateDps, float gain);
+
+/* Current balance-axis (chip Y) gyro bias in dps, for diagnostics. */
+float gyroBiasDps();
+
+/* Mounting sign applied to BOTH the accelerometer angle and the gyro rate.
+ *
+ * This is the loop-direction switch. Positive duty must drive the robot
+ * forward and a forward lean must read positive pitch; if either is wrong the
+ * loop becomes positive feedback and the robot drives away from the fall,
+ * accelerating until it hits something. No gain can fix that.
+ *
+ * Exposed at runtime because the only reliable test is physical: hold the
+ * robot, tilt it forward, watch which way it drives. Getting it wrong twice
+ * from a static analysis of the axes is easy - the sign of ax depends on how
+ * the module happens to be mounted, which no code can know.
+ *
+ * Flipping it also negates the fused angle, so the trim is invalidated: the
+ * caller must re-zero (`z`) afterwards. */
+void  setPitchSign(float s);
+float pitchSign();
+
+/* Static tilt of the IMU board on the chassis, in published-pitch degrees.
+ * Subtracted from the published pitch and from accPitch, so `pitch` reads ~0
+ * with the robot physically upright. This is a MOUNTING fact - not the
+ * balance point, not a gain. `z` sets it. */
+void  setPitchOffset(float deg);
+float pitchOffset();
 float filterTau();
 
 /* Diagnostics for the boot banner. */

@@ -2,14 +2,9 @@
 
 #include "config.h"
 
-/* =====================================================================
- *  Blynk cloud link - implementation.
- *
- *  See include/config.h ("BLYNK CLOUD") for the datastream table and the
- *  three-step setup. With BLYNK_ENABLED 0 the whole file collapses to the
- *  four stubs at the bottom of this block, so the firmware keeps building
- *  with no account, no secrets file and no Blynk library symbols.
- * ===================================================================== */
+/* Blynk cloud link implementation. See the BLYNK_ENABLED block in config.h
+ * for the datastream table and setup. With the flag at 0 this file collapses
+ * to the stubs below. */
 
 #if !BLYNK_ENABLED
 

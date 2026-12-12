@@ -1,17 +1,11 @@
 #pragma once
 #include <Arduino.h>
 
-/* =====================================================================
- *  Non-blocking log queue.
+/* Non-blocking log queue. Serial.printf() from a real-time task can block
+ * for milliseconds at 115200 baud, so tasks push a line into this ring and
+ * the telemetry task drains it.
  *
- *  Task-context logging used to mean Serial.printf() straight from the
- *  control loop - which can block for milliseconds at 115200 baud. That
- *  is unacceptable once Wi-Fi is sharing core 0. Instead the real-time
- *  tasks push a line into this ring and the telemetry task (on the other
- *  core, lowest priority) drains it.
- *
- *  Full queue => the line is dropped, never blocked on.
- * ===================================================================== */
+ * A full queue drops the line, it never blocks. */
 
 namespace logq {
 

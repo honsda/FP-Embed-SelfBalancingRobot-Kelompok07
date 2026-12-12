@@ -1,37 +1,16 @@
 #pragma once
 #include <math.h>
 
-/* =====================================================================
- *  PID with derivative-on-measurement.
+/* PID with derivative-on-measurement.
  *
- *  SIGN CONVENTION - read this before changing anything.
- *
- *  `update()` takes the ERROR and the MEASURED RATE, not a setpoint and a
- *  measurement. Both arguments are positive when the robot is leaning
- *  forward, which is also the direction the wheels must be driven to get
- *  back under the centre of mass:
- *
- *      err  = pitch - setpoint      (+ = leaning forward)
- *      rate = pitchRate             (+ = falling forward)
- *
- *  so every gain is POSITIVE and the law is
- *
- *      out = Kp*err + Ki*integral + Kd*rate
- *
- *  Getting this backwards is the classic balancing-robot failure: the
- *  wheels drive away from the fall and the robot is on the floor in about
- *  0.4 s, and no amount of gain tuning fixes it. The previous revision
- *  used the generic (setpoint - measurement) form, which requires negative
- *  gains for an unstable plant; that mismatch is what made the shipped
- *  robot run away from the fall.
- *
- *  The D term is fed the measured rate (gyro) instead of d(error)/dt, so
- *  it does not kick when the setpoint moves and it does not amplify
- *  accelerometer noise.
- *
- *  Anti-windup: the integrator only advances while the output is not
- *  saturated in the direction the error is pushing.
- * ===================================================================== */
+ * update() takes ERROR and MEASURED RATE, both positive when leaning
+ * forward (the direction the wheels must drive to catch the fall):
+ *     err = pitch - setpoint, rate = pitchRate
+ *     out = Kp*err + Ki*integral + Kd*rate
+ * Every gain is positive. Reversing the sign makes the robot drive away
+ * from the fall. The D term uses the gyro rate, so setpoint moves do not
+ * kick it. Anti-windup: the integrator advances only while the output is
+ * not saturated in the direction the error is pushing. */
 
 static inline float clampf(float v, float lo, float hi) {
   return v < lo ? lo : (v > hi ? hi : v);
@@ -41,11 +20,10 @@ struct PidGains {
   float kp = 0, ki = 0, kd = 0;
   float iMin = -1, iMax = 1;
   float outMin = -1, outMax = 1;
-  float dLpfHz = 20.0f;  // low-pass on the rate input
-  /* Integral gating. An IMU-only robot has no wheel feedback: a 0.1 deg
-   * standing error would otherwise ramp the integrator into its limit and
-   * turn into a constant 15% duty push. Below iDeadband the integrator
-   * decays at iLeakHz instead of growing. */
+  float dLpfHz = 44.0f;  // low-pass on the rate input (see PID_D_LPF_HZ)
+  /* Integral gating for the IMU-only build: a small standing error would
+   * otherwise ramp the integrator to its limit. Below iDeadband it decays
+   * at iLeakHz instead of growing. */
   float iDeadband = 0.0f;  // deg; 0 disables the gate
   float iLeakHz = 0.0f;    // 1/s; 0 disables the leak
 };
@@ -67,9 +45,12 @@ class Pid {
   float update(float err, float dMeas, float dt) {
     _p = _g.kp * err;
 
+    /* One-pole low-pass on the rate input. alpha must rise with dLpfHz;
+     * the old inverse form pinned the cutoff near 30 Hz at 250 Hz and left
+     * the D term amplifying gyro noise. */
     float alpha = 1.0f;
     if (_g.dLpfHz > 0.0f && dt > 0.0f)
-      alpha = 1.0f / (1.0f + 6.2831853f * _g.dLpfHz * dt);
+      alpha = 1.0f - expf(-6.2831853f * _g.dLpfHz * dt);
     _dState += alpha * (dMeas - _dState);
     _d = _g.kd * _dState;   /* same sign as err: damping, not anti-damping */
 

@@ -44,13 +44,15 @@ Cara pakai:
 
 1. Letakkan robot rata di meja, jangan dipegang.
 2. Upload, buka Serial Monitor 115200.
-3. Tunggu sampai muncul `STILL — bias valid`.
+3. Tunggu sampai muncul `STILL - bias valid`.
 4. Miringkan robot **ke depan** dan perhatikan sumbu mana yang bergerak.
    Pada frame terpasang di proyek ini, poros roda sejajar chip **Y**,
-   sehingga `pitch` (dari `atan2(-ax, az)`) terbaca **negatif** saat
-   miring ke depan. Itu benar. Jangan mengubah `IMU_PITCH_SIGN` hanya
-   untuk membuat tandanya positif — konstanta itu juga membalik laju
-   giroskop dan arah kendali. Jalankan `python check_axes.py` di root
+   sehingga `pitch` (dari `atan2(+ax, az)`) terbaca **positif** saat
+   miring ke depan, dan `gy` juga positif. Itu benar: sudut dan laju
+   harus searah, karena filter komplementer mengintegrasikan laju. Kalau
+   sudutnya `atan2(-ax, az)` tetapi lajunya `+gy`, filter berhenti di
+   `-theta` sementara akselerometer melaporkan `+theta`, dan loop kendali
+   terbalik. Jalankan `python check_axes.py` di root
    proyek untuk memastikan sumbu sudut dan sumbu laju cocok; kalau modul
    terpasang berputar 90°, ubah `IMU_BALANCE_AXIS_Y`.
 5. Tekan `c` untuk mengukur ulang kapan saja.

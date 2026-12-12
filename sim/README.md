@@ -5,9 +5,10 @@ Offline model of the BalanceBot V3.6, built from
 Python 3 + numpy/matplotlib; no hardware, no PlatformIO.
 
 > **This model is not in sync with the shipped firmware.**
-> `include/config.h` now uses `Kp/Ki/Kd = 0.120/0.030/0.012`,
-> `I_LIMIT 0.05`, `atan2(-ax, az)` on the measured Y-axis frame, the
-> integrator band/leak gate, and `deadband/kick/slew = 0.008/0.045/25`.
+> `include/config.h` now uses `Kp/Ki/Kd = 0.280/0.050/0.008`,
+> `I_LIMIT 0.05`, `atan2(+ax, az)` with rate `+gy` on the measured Y-axis
+> frame, the integrator band/leak gate, and
+> `deadband/kick/slew = 0.008/0.045/25`.
 > The numbers below describe the older 0.090/0.150/0.0060 calibration and
 > the old `atan2(ay, az)` sensor model. Use them as history and as a
 > teaching aid, not as a prediction of the current robot.

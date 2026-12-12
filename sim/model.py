@@ -170,7 +170,7 @@ class Firmware:
     ki: float = 0.150
     kd: float = 0.0060
     i_limit: float = 0.15
-    d_lpf_hz: float = 20.0
+    d_lpf_hz: float = 10.0
     motor_deadband: float = 0.03
     motor_kick: float = 0.10
     motor_slew_per_s: float = 8.0
@@ -216,7 +216,10 @@ class Controller:
 
         alpha = 1.0
         if fw.d_lpf_hz > 0 and dt > 0:
-            alpha = 1.0 / (1.0 + 2 * math.pi * fw.d_lpf_hz * dt)
+            # One-pole. alpha must RISE with d_lpf_hz; the old
+            # 1/(1+2*pi*f*dt) form was inverted and pinned the cutoff near
+            # 26-40 Hz whatever the setting, so it never actually filtered.
+            alpha = 1.0 - math.exp(-2 * math.pi * fw.d_lpf_hz * dt)
         self.d_state += alpha * (rate - self.d_state)
         self.d = fw.kd * self.d_state
 

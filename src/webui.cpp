@@ -6,6 +6,7 @@
 
 #include <WiFi.h>
 #include <WebServer.h>
+#include <LittleFS.h>
 
 #if WEB_MDNS
 #include <ESPmDNS.h>
@@ -16,22 +17,14 @@
 #include "control.h"
 #include "dashboard_html.h"
 #include "drive_html.h"
+#include "flightlog.h"
 #include "imu.h"
 #include "motor.h"
 #include "state.h"
 
-/* =====================================================================
- *  Dashboard transport.
- *
- *  Design choices, so they are not mysterious later:
- *
- *   * Built-in WebServer, not ESPAsyncWebServer. Zero external libraries,
- *     nothing that can break when the Arduino core moves.
- *   * The page polls /api/state at 10 Hz instead of a WebSocket. A 250 Hz
- *     control loop has no business sharing an async TCP task, and 10 Hz
- *     is far more than a human needs to read numbers.
- *   * All of it runs in loop() on core 1, priority 1.
- * ===================================================================== */
+/* Dashboard transport: built-in WebServer, no external library, all in
+ * loop() at priority 1. The page polls /api/state at 4 Hz with one request
+ * in flight; a failure backs off to 1 s. */
 
 namespace {
 
@@ -44,22 +37,30 @@ String stateJson() {
   const ImuState   m = shared::imuSnapshot();
   float kp, ki, kd;
   control::gains(&kp, &ki, &kd);
+  float tp, ti, td;
+  control::pidTerms(&tp, &ti, &td);
 
-  char b[640];
+  char b[768];
   snprintf(b, sizeof(b),
-           "{\"mode\":\"%s\",\"pitch\":%.2f,\"rate\":%.1f,\"sp\":%.2f,"
+           "{\"mode\":\"%s\",\"pitch\":%.2f,\"acc\":%.2f,\"rate\":%.1f,\"sp\":%.2f,"
            "\"out\":%.3f,\"l\":%.3f,\"r\":%.3f,"
            "\"kp\":%.3f,\"ki\":%.3f,\"kd\":%.4f,"
+           "\"p_term\":%.3f,\"i_term\":%.3f,\"d_term\":%.3f,"
+           "\"i_limit\":%.3f,"
+           "\"d_lpf\":%.1f,"
            "\"kick\":%.3f,\"slew\":%.0f,\"ftau\":%.2f,"
            "\"loops\":%lu,\"faults\":%lu,\"seq\":%lu,"
            "\"jitter\":%lu,\"hz\":%.1f,\"up\":%lu,\"rc\":%s,"
            "\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,"
            "\"gx\":%.2f,\"gy\":%.2f,\"gz\":%.2f,"
            "\"roll\":%.2f,\"yaw\":%.2f,\"imu_dt\":%.3f,\"imu\":%s,"
+           "\"gyro_bias\":%.2f,\"sign\":%.0f,\"mount\":%.2f,"
            "\"blynk\":%s}",
-           modeName(shared::mode()), m.pitch, m.pitchRate,
+           modeName(shared::mode()), m.pitch, m.accPitch, m.pitchRate,
            control::setpoint(), d.pidOut, d.throttleL, d.throttleR,
-           kp, ki, kd, motor::kick(), motor::slew(), imu::filterTau(),
+           kp, ki, kd, tp, ti, td, (double)control::iLimit(),
+           (double)control::dLpfHz(),
+           motor::kick(), motor::slew(), imu::filterTau(),
            (unsigned long)d.loops, (unsigned long)d.faults,
            (unsigned long)m.seq,
            (unsigned long)control::jitterUs(), control::loopHz(),
@@ -69,12 +70,31 @@ String stateJson() {
            m.gx, m.gy, m.gz,
            m.roll, m.yawRate, m.dt * 1000.0f,
            m.valid ? "true" : "false",
+           imu::gyroBiasDps(), imu::pitchSign(), imu::pitchOffset(),
            blynkcloud::connected() ? "true" : "false");
   return String(b);
 }
 
 void handleRoot() {
   s_server.send_P(200, "text/html", DASHBOARD_HTML);
+}
+
+/* Serve the flight recorder as a CSV download. The robot runs on battery, so
+ * this avoids a serial dump. Only meaningful while DISARMED; ?erase=1 clears
+ * the file after sending. */
+void handleLog() {
+  File f = LittleFS.open(flightlog::path(), "r");
+  if (!f) {
+    s_server.send(404, "text/plain", "no trace on flash\n");
+    return;
+  }
+  const bool erase = s_server.hasArg("erase");
+  s_server.sendHeader("Cache-Control", "no-store");
+  s_server.sendHeader("Content-Disposition",
+                      "attachment; filename=\"trace.csv\"");
+  s_server.streamFile(f, "text/csv");
+  f.close();
+  if (erase) flightlog::erase();
 }
 
 void handleState() {
@@ -145,11 +165,18 @@ void begin() {
     return;
   }
 
+  /* Modem sleep parks the radio between beacons and drops the client's
+   * first SYN, turning a 56 ms page load into ~1 s and eventually a
+   * connection reset. It saves battery, but the radio is not the budget
+   * here. */
+  WiFi.setSleep(false);
+
   delay(100);  // let the AP finish coming up before the server starts
 
   s_server.on("/", handleRoot);
   s_server.on("/drive", []() { s_server.send_P(200, "text/html", DRIVE_HTML); });
   s_server.on("/api/state", handleState);
+  s_server.on("/api/log", handleLog);
   s_server.on("/api/drive", handleDrive);
   s_server.on("/api/scan", handleScan);
   s_server.on("/api/cmd", handleCmd);

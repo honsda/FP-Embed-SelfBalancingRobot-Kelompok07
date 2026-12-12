@@ -1,17 +1,11 @@
 #pragma once
 #include <Arduino.h>
 
-/* =====================================================================
- *  Shared state between the two cores.
+/* Shared state between the two cores. Core 1 writes ImuState at the IMU
+ * rate, core 0 reads it and writes DriveState, loop()/telemetry reads both.
  *
- *  Core 1 (input)  writes ImuState at the IMU rate.
- *  Core 0 (output) reads it and writes DriveState.
- *  loop() / telemetry reads both.
- *
- *  A spinlock (portMUX) protects each struct. The sections are a few
- *  dozen bytes, so the hold time is sub-microsecond and never blocks
- *  either core for a whole tick.
- * ===================================================================== */
+ * A portMUX spinlock guards each struct. The sections are a few dozen bytes,
+ * so the hold time is sub-microsecond and never blocks a whole tick. */
 
 enum class BotMode : uint8_t {
   BOOT,

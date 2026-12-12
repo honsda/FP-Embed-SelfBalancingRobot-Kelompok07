@@ -1,14 +1,11 @@
 #pragma once
 #include <Arduino.h>
 
-/* =====================================================================
- *  Web dashboard. The ESP32 hosts its own Wi-Fi access point and an HTTP
- *  server; the page polls /api/state at 10 Hz and posts commands to
- *  /api/cmd. No external libraries, no filesystem, no build-time upload
- *  step - the HTML lives in flash as one string.
+/* Web dashboard. The ESP32 hosts its own access point and HTTP server; the
+ * page polls /api/state at 4 Hz and posts commands to /api/cmd. No external
+ * libraries, no filesystem, no upload step: the HTML is one string in flash.
  *
- *  Everything here executes from loop() on core 1 (lowest priority).
- * ===================================================================== */
+ * Everything runs from loop() on core 1 at the lowest priority. */
 
 namespace webui {
 

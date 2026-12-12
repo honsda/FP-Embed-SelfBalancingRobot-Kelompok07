@@ -127,7 +127,8 @@ Notes:
   | pitch when tilted forward | fault | fix |
   |---|---|---|
   | ~0, barely moves | wrong *axis* — the angle is coming from the roll plane | `IMU_BALANCE_AXIS_Y` / `axisTilt()` |
-  | large and **negative** | wrong *sign* — the loop is inverted | `IMU_PITCH_SIGN = -1.0f` |
+  | drives *away* from the fall and accelerates | the loop direction bit is wrong — a mounting fact, not derivable from the axes | `y!` (live), then `z`, then `S` |
+  | plausible, but the robot drives *away* from the fall | angle and rate disagree in sign — the filter settles at `-theta` while the accel publishes `+theta` | pair `atan2(+ax, az)` with `+gy` (mirror the roll pair, `atan2(+ay, az)` with `+gx`) |
 
   A wrong sign is not a tuning problem: the loop becomes positive feedback,
   the command pins at 100 % duty, the robot swings about ±10° for a few
@@ -209,10 +210,17 @@ an automatic arm whenever the same gates as a manual arm pass, plus a
 hold:
 
 ```c
-tilt = |pitch - setpoint|
-still = |pitchRate| < ZERO_MAX_RATE_DPS &&
-        |pitch - accPitch| < ZERO_MAX_DISAGREE_DEG &&
-        az > ARM_MIN_AZ_G
+// Judged over a ~2 s window, NOT instantaneously. Hand tremor is 8-20 dps
+// peak, so an instantaneous rate test refuses every attempt to arm or zero
+// the robot while holding it. Note the gate uses the ANGLE only - the gyro
+// rate carries a residual bias and cannot distinguish bias from motion.
+tilt   = |mean(pitch, 2s) - setpoint|
+spread = 2 * stdev(pitch, 2s)      // NOT half peak-to-peak - see below
+trend  = mean(newest half) - mean(oldest half)
+still  = spread < HOLD_MAX_SPREAD_DEG &&
+         |trend| < HOLD_MAX_TREND_DEG &&
+         ARM_AMAG_MIN <= mean(|a|, 2s) <= ARM_AMAG_MAX &&
+         az > ARM_MIN_AZ_G
 if (tilt < ARM_TILT_DEG && still && now - lastDisarm > AUTO_ARM_COOLDOWN)
   held++;
 else
@@ -222,6 +230,26 @@ if (held >= AUTO_ARM_HOLD_MS) {
   arm();
 }
 ```
+
+> **`spread` is 2 sigma, not half peak-to-peak.** Half peak-to-peak is set by
+> the single worst sample in the window, and a hand-held robot always has one:
+> at 1.5 deg of gaussian tremor the peak-to-peak is ~6 sigma, so the old metric
+> scored a 3.2 deg "spread" against a 3 deg limit and refused a robot that was
+> effectively motionless. 2 sigma is ~1.4x the amplitude of a sinusoid, so the
+> threshold keeps its meaning while a lone spike no longer decides.
+>
+> **The stillness gate judges `|a|`, not the accelerometer angle.** It used to
+> require `|mean(accPitch) - mean(pitch)|` to be small, which failed twice
+> over. First, it deadlocked: the zero-rate update that pulls the fused angle
+> back onto the accelerometer was gated on the same predicate, so a large
+> disagreement switched off the only mechanism that could resolve it.
+> Second, it punished the operator — the accelerometer *angle* is corrupted by
+> any non-gravity force, so bracing the robot against a wall to stop it
+> wobbling made the refusal **more** certain. `|a|` is the honest contact
+> test: it reads 1.00 g at any attitude under gravity alone, and a hand or a
+> wall moves it without saying anything about direction. `ok` from
+> `holdStats()` therefore means one thing only — the angle was not swinging —
+> and callers apply `amagOk()` separately.
 
 `AUTO_TRIM 1` is the second half of the feature. The V3.6 chassis rests at
 about +1.2°, and this build has no wheel feedback: with `sp = 0` the
@@ -364,9 +392,25 @@ task (other core).
 > validate the gains. Tune on the robot.
 >
 > **Zero before every session.** `z` (or auto-trim) now refuses unless the
-> robot is still and the fused angle agrees with the accelerometer
-> (`ZERO_MAX_RATE_DPS`, `ZERO_MAX_DISAGREE_DEG`), because a latched offset is
-> permanent and drives the robot past vertical.
+> robot was genuinely still over the last ~2 s, because a latched offset is
+> permanent and drives the robot past vertical. The gate is a *window*, not
+> an instantaneous sample: a human holding the robot cannot beat 8-20 dps of
+> peak tremor, so the old instantaneous 3 dps test rejected every `z` and `a`
+> the operator ever tried. `src/control.cpp` averages ~2 s and tests the
+> SPREAD and TREND of the angle (`HOLD_MAX_SPREAD_DEG`, `HOLD_MAX_TREND_DEG`),
+> latching the mean of the recent half of that window. It deliberately does
+> **not** consult the gyro rate, which carries a residual bias.
+>
+> **Residual gyro bias is learned automatically.** `calibrateGyro()` runs once
+> at boot over 1.6 s, and an MPU6500's zero-rate offset drifts with
+> temperature. The complementary filter turns any leftover bias `b` into a
+> permanent standing lean of `b * IMU_LPF_TAU_S` — measured on this robot, a
+> +4.6 dps residual at tau 0.35 is a 1.6° lean, i.e. exactly the "it reads
+> +1.6° when I hold it upright" offset. So whenever the window proves the
+> robot is not rotating *and* it is disarmed, the controller subtracts the
+> observed rate from the bias (`imu::nudgeRateBias`, a zero-rate update). The
+> bias is not persisted to NVS, because it is temperature-dependent; it is
+> re-learned every session. Watch it in `/api/state` as `gyro_bias`.
 
 1. **Axis first, before any gain.** Arm nothing. Run
    `python check_axes.py` and tilt the robot forward, then sideways, when
@@ -383,7 +427,7 @@ task (other core).
    > is wrong. Distinguish them by tilting the robot forward:
    >
    > * reads **~0** → wrong axis (`IMU_BALANCE_AXIS_Y` / `axisTilt()`)
-   > * reads **large negative** → wrong sign (`IMU_PITCH_SIGN = -1.0f`)
+   > * drives away from the fall → wrong loop direction; `y!` (live switch)
    >
    > The historical symptom of the wrong axis was *not* an inverted sign — it
    > was a pitch that carried almost no angle information. The old code read
@@ -392,12 +436,28 @@ task (other core).
    > back as +0.3°, and gyro bias set the standing lean. That is why a
    > permanent trim was needed and why `IMU_LPF_TAU_S` was so sensitive.
    >
-   > Fixing the axis then exposed the sign, because `atan2(-ax, az)` is
-   > `-theta_forward`. Leaving `IMU_PITCH_SIGN = +1.0f` inverts the loop: the
-   > wheels drive away from the fall, the command saturates at 100 % duty, and
-   > the robot oscillates ±10° before going over. Measured on the flight log
-   > in that state: `corr(err, rate) = +0.35`, duty saturated ~100 % of the
-   > time, fall at 8 s.
+   > **The subtler fault: a self-inconsistent pair.** Fixing the axis to
+   > `atan2(-ax, az)` while keeping `rate = +gy` left the angle and the rate
+   > pointing in *opposite* directions. Because the complementary filter is
+   > ~99 % gyro integration at `tau` 0.35, it then settled on `-theta` while
+   > the accelerometer published `+theta`, and the controller was handed a
+   > sign-flipped angle. Flipping `IMU_PITCH_SIGN` to `-1.0f` on top of that
+   > did not fix it — it just made the failure look like a gain problem. The
+   > robot was flatly uncontrollable in both configurations. The rule is that
+   > the pair must be *consistent*: the roll pair `atan2(+ay, az)` with `+gx`
+   > is correct because `d/dt atan2(ay, az) = +gx`, so pitch must be
+   > `atan2(+ax, az)` with `+gy`. `IMU_PITCH_SIGN` then only chooses which
+   > physical lean counts as positive, and it ships at `-1.0f` because that is
+   > the value the robot actually balanced with — a forward lean reads
+   > negative here. It is a runtime switch (`y`) on purpose: two static
+   > analyses in a row got it wrong, and only the robot on the floor can
+   > settle it.
+   >
+   > Verified in a cart-pole simulation mirroring the firmware loop: only
+   > `atan2(+ax, az)` with `+1.0f` balances (peak 4.2°, 0 % saturation). The
+   > other three combinations all fall at 43-73 % saturation. On the real
+   > flight log taken with `atan2(-ax, az)` and `+1.0f`, the signature was
+   > `corr(err, rate) = +0.35`, duty saturated ~100 % of the time, fall at 8 s.
 2. **Motors, no PID.** Disarm. Temporarily call
    `s_left.set(0.3f)` from `control::begin()` and confirm both wheels push
    the robot *forward*. Fix `MOTOR_L_INVERT` / `MOTOR_R_INVERT` if not.
