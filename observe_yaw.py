@@ -21,6 +21,7 @@ USAGE
         python observe_yaw.py --plot
         python observe_yaw.py --csv yaw_run.csv
         python observe_yaw.py --duration 30 --plot --csv yaw_run.csv
+        python observe_yaw.py --duration 20 --csv yaw.csv --flightlog trace.csv
         python observe_yaw.py --host balancebot.local
         python observe_yaw.py --cmd "g0.0012" --arm
 
@@ -32,7 +33,7 @@ READING THE TABLE
     turn    differential actually applied: L = out - turn, R = out + turn
     diff    R - L, should be 2*turn (clamped at the mixer)
     head    heading integrated from the controller's signed yaw rate
-    flags   SPIN / ONE / SAT / CLAMP / ROLL / TILT / LAG
+    flags   SPIN / YAWD / ONE / SAT / CLAMP / ROLL / TILT / I-SAT / LAG
 
     A SPIN flag with turn near +clamp or -clamp all the time, while the robot
     really is rotating, is the signature of inverted feedback: the differential
@@ -57,7 +58,7 @@ DEFAULT_HZ = 20.0
 class Bot:
     """One persistent HTTP connection; the AP drops new SYNs often."""
 
-    def __init__(self, host, port=80, timeout=3.0):
+    def __init__(self, host, port=80, timeout=1.5):
         self.host = host
         self.port = port
         self.timeout = timeout
@@ -69,7 +70,7 @@ class Bot:
                 self.host, self.port, timeout=self.timeout)
         return self._c
 
-    def _get(self, path, retries=2):
+    def _get(self, path, retries=1):
         last = None
         for _ in range(retries):
             try:
@@ -97,6 +98,9 @@ class Bot:
     def cmd(self, text):
         return self._get("/api/cmd?c=" + urllib.parse.quote(text))
 
+    def fetch_log(self):
+        return self._get("/api/log", retries=2)
+
     def close(self):
         try:
             if self._c:
@@ -113,10 +117,12 @@ def fnum(st, key, default):
         return default
 
 
-def flags_for(st, yaw_signed, turn, turn_max, spin_dps):
+def flags_for(st, yaw_signed, yaw_mean, turn, turn_max, spin_dps):
     flags = []
     if abs(yaw_signed) > spin_dps:
         flags.append("SPIN+" if yaw_signed > 0 else "SPIN-")
+    if abs(yaw_mean) > 12.0:
+        flags.append("YAWD+" if yaw_mean > 0 else "YAWD-")
     l = fnum(st, "l", 0.0)
     r = fnum(st, "r", 0.0)
     if (abs(l) < 0.02 and abs(r) > 0.15) or (abs(r) < 0.02 and abs(l) > 0.15):
@@ -134,6 +140,9 @@ def flags_for(st, yaw_signed, turn, turn_max, spin_dps):
         jit = fnum(st, "jitter", 0.0)
         if hz < 200.0 or jit > 3000.0:
             flags.append("LAG")
+        ilim = fnum(st, "i_limit", 0.0)
+        if ilim > 0 and abs(fnum(st, "i_term", 0.0)) >= ilim * 0.9:
+            flags.append("I-SAT")
     return " ".join(flags)
 
 
@@ -148,6 +157,8 @@ def main():
     ap.add_argument("--duration", type=float, default=0.0,
                     help="stop after N seconds (0 = until Ctrl-C)")
     ap.add_argument("--csv", metavar="FILE", help="write samples to CSV")
+    ap.add_argument("--flightlog", metavar="FILE",
+                    help="download the 100 Hz on-board recorder after stopping")
     ap.add_argument("--plot", action="store_true",
                     help="live matplotlib plot (requires matplotlib)")
     ap.add_argument("--arm", action="store_true",
@@ -207,7 +218,8 @@ def main():
         writer = csv.writer(fh)
         writer.writerow(["t_s", "mode", "pitch", "roll", "gz", "yaw_signed",
                          "turn", "turn_kp", "turn_max", "L", "R", "diff",
-                         "out", "sp", "hz", "jitter_us", "heading", "flags"])
+                         "out", "p_term", "i_term", "d_term", "sp", "hz",
+                         "jitter_us", "heading", "flags"])
 
     fig = None
     if args.plot:
@@ -229,15 +241,20 @@ def main():
     prev_t = None
     samples = 0
     spin_samples = 0
+    yawd_samples = 0
     one_samples = 0
     sat_samples = 0
     lag_samples = 0
+    link_failures = 0
+    max_gap = 0.0
+    prev_wall = None
     max_yaw = 0.0
     latched = {}
+    yaw_hist = []   # (t, yaw) for the rolling mean; rotation is a bias, not noise
     series = {"t": [], "yaw": [], "l": [], "r": [], "roll": [], "head": []}
 
     line_header = ("mode    pitch   roll     gz     L      R     diff   turn"
-                   "   head   flags")
+                   "      i    head   flags")
     tty = sys.stdout.isatty()
     print(line_header)
 
@@ -262,8 +279,17 @@ def main():
             try:
                 st = bot.state()
             except Exception as e:  # noqa: BLE001
+                link_failures += 1
                 note("LINK", now, "state failed: %s" % e)
                 continue
+
+            if prev_wall is not None:
+                gap = now - prev_wall
+                max_gap = max(max_gap, gap)
+                if gap > 0.5:
+                    note("GAP", now, "%.1f s without a sample - Wi-Fi/HTTP stalled"
+                         % gap)
+            prev_wall = now
 
             t = now - t0
             pitch = fnum(st, "pitch", math.nan)
@@ -279,16 +305,28 @@ def main():
             l = fnum(st, "l", 0.0)
             r = fnum(st, "r", 0.0)
             diff = r - l
+            iterm = fnum(st, "i_term", 0.0)
 
             dt = 0.0 if prev_t is None else max(0.0, min(0.25, t - prev_t))
             prev_t = t
             heading += yaw * dt
 
+            yaw_hist.append((t, yaw))
+            while yaw_hist and t - yaw_hist[0][0] > 2.0:
+                yaw_hist.pop(0)
+            span = t - yaw_hist[0][0]
+            # Only judge a sustained bias after a real window; the first samples
+            # would otherwise look like one direction.
+            yaw_mean = (sum(y for _, y in yaw_hist) / len(yaw_hist)
+                        if span >= 1.5 else 0.0)
+
             samples += 1
             max_yaw = max(max_yaw, abs(yaw))
-            flags = flags_for(st, yaw, turn, tmax, args.spin_dps)
+            flags = flags_for(st, yaw, yaw_mean, turn, tmax, args.spin_dps)
             if "SPIN" in flags:
                 spin_samples += 1
+            if "YAWD" in flags:
+                yawd_samples += 1
             if "ONE" in flags:
                 one_samples += 1
             if "SAT" in flags:
@@ -302,6 +340,9 @@ def main():
                                  round(yaw, 1), round(turn, 3), kp, tmax,
                                  round(l, 3), round(r, 3), round(diff, 3),
                                  round(fnum(st, "out", 0.0), 3),
+                                 round(fnum(st, "p_term", 0.0), 3),
+                                 round(iterm, 3),
+                                 round(fnum(st, "d_term", 0.0), 3),
                                  round(fnum(st, "sp", 0.0), 2),
                                  round(fnum(st, "hz", 0.0), 1),
                                  int(fnum(st, "jitter", 0.0)),
@@ -312,27 +353,39 @@ def main():
             if tty:
                 sys.stdout.write(
                     "\r%-7s %+6.1f %+6.1f %+7.0f %+6.2f %+6.2f %+6.2f %+6.2f"
-                    " %+6.0f  %-18s" %
+                    " %+6.2f %+6.0f  %-28s" %
                     (str(st.get("mode", "?"))[:7], pitch, roll, gz, l, r, diff,
-                     turn, heading, flags[:28]))
+                     turn, iterm, heading, flags[:28]))
                 sys.stdout.write("\033[K")
                 sys.stdout.flush()
             elif samples % max(1, int(args.hz / 2)) == 0:
                 print("%-7s %+6.1f %+6.1f %+7.0f %+6.2f %+6.2f %+6.2f "
-                      "%+6.2f %+6.0f  %s" %
+                      "%+6.2f %+6.2f %+6.0f  %s" %
                       (str(st.get("mode", "?"))[:7], pitch, roll, gz, l, r,
-                       diff, turn, heading, flags))
+                       diff, turn, iterm, heading, flags))
 
             if "SPIN" in flags:
                 note("SPIN", now,
                      "gz=%+6.0f yaw=%+6.0f turn=%+.2f L=%+.2f R=%+.2f head=%+5.0f"
                      % (gz, yaw, turn, l, r, heading))
 
+            if "YAWD" in flags:
+                note("YAWD", now,
+                     "yaw mean %+.0f dps over 2 s - one direction, not noise; "
+                     "turn=%+.2f, head=%+5.0f" % (yaw_mean, turn, heading))
+
             if "LAG" in flags:
                 note("LAG", now,
                      "hz=%.0f jitter=%.0f us - Wi-Fi is preempting the control "
                      "tick" % (fnum(st, "hz", 0.0),
                                fnum(st, "jitter", 0.0)))
+
+            if "I-SAT" in flags:
+                note("I-SAT", now,
+                     "i=%+.3f (limit %.3f) pitch=%+.1f sp=%+.1f - the "
+                     "integrator is holding a lean, so it keeps accelerating" %
+                     (iterm, fnum(st, "i_limit", 0.0),
+                      fnum(st, "pitch", 0.0), fnum(st, "sp", 0.0)))
 
             if series:
                 series["t"].append(t)
@@ -389,13 +442,25 @@ def main():
         except Exception as e:  # noqa: BLE001
             print("disarm FAILED: %s" % e)
 
+    if args.flightlog:
+        try:
+            data = bot.fetch_log()
+            with open(args.flightlog, "w", encoding="utf-8", newline="") as fh:
+                fh.write(data)
+            print("flight log -> %s (%d bytes)" %
+                  (args.flightlog, len(data)))
+        except Exception as e:  # noqa: BLE001
+            print("flight log FAILED: %s" % e)
+
     bot.close()
 
     elapsed = max(1e-6, time.monotonic() - t0)
-    print("elapsed %.1fs  samples %d  spin %.0f%%  one-wheel %.0f%%  "
-          "saturated %.0f%%  lag %.0f%%  max|yaw| %.0f dps  heading %+.0f deg "
-          "(%.2f turns)" %
-          (elapsed, samples, 100.0 * spin_samples / max(1, samples),
+    print("elapsed %.1fs  samples %d  link-fail %d  max-gap %.1fs  spin %.0f%%  "
+          "sustained-yaw %.0f%%  one-wheel %.0f%%  saturated %.0f%%  lag %.0f%%  "
+          "max|yaw| %.0f dps  heading %+.0f deg (%.2f turns)" %
+          (elapsed, samples, link_failures, max_gap,
+           100.0 * spin_samples / max(1, samples),
+           100.0 * yawd_samples / max(1, samples),
            100.0 * one_samples / max(1, samples),
            100.0 * sat_samples / max(1, samples),
            100.0 * lag_samples / max(1, samples), max_yaw, heading,
