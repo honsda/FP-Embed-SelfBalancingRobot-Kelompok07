@@ -43,28 +43,29 @@
 /* 120 ms: a LittleFS write can stall both cores for ~50 ms. */
 #define IMU_TIMEOUT_US 120000
 
-/* IMU mounting (measured with check_axes.py): the wheel axle is parallel
- * to chip Y, so tilt is atan2(ax, az) with rate gy. Set 0 only if the
- * module is remounted rotated 90 deg. */
+/* IMU mounting (measured with check_axes.py): a forward tilt swings chip X,
+ * so the balance angle is atan2(-ax, az) with rate gy. The minus keeps the
+ * angle derivative equal to +gy (right-handed frame); atan2(+ax, az) would
+ * need -gy. Set 0 only if the module is remounted rotated 90 deg.
+ */
 #define IMU_BALANCE_AXIS_Y 1
 
 /* Loop direction: multiplies BOTH the accelerometer angle and the gyro rate,
  * so it is self-consistent at either value and only decides which physical
  * lean counts as "positive".
  *
- * -1.0f is the value the robot actually balanced with. With axisTilt() now
- * returning atan2(+ax, az), the published pitch is -atan2(ax, az), i.e. a
- * FORWARD lean reads NEGATIVE. That is not a convention choice - it is what
- * the mounting measures. Flipping it to +1.0f makes the controller drive
- * away from the fall, accelerating until it hits something, which is exactly
- * what was observed on hardware.
+ * A forward lean makes atan2(-ax, az) and gy read NEGATIVE on this chassis,
+ * so -1.0f publishes it as POSITIVE - the convention pid.h expects: err > 0
+ * means "drive forward and catch it". +1.0f is the loop inversion that makes
+ * the controller drive away from the fall and accelerate until it hits
+ * something; that is not a gain problem and no Kp can fix it.
  *
- * Do not "fix" this by reasoning about the axes: the sign of ax for a
- * forward lean depends on how the module is physically oriented, and no
+ * Do not "fix" this by reasoning about the axes: the absolute sign of ax for
+ * a forward lean depends on how the module is physically oriented, and no
  * amount of static analysis settles it. Use the `y` command: tilt the robot
  * forward with the wheels off the ground, and if it drives the wrong way
  * send `y!`. Then `S` to keep it. */
-constexpr float IMU_PITCH_SIGN = +1.0f;
+constexpr float IMU_PITCH_SIGN = -1.0f;
 
 /* Static tilt of the IMU board on the chassis, in published-pitch degrees.
  * Subtracted from the fused angle and from the accelerometer angle, so that
@@ -151,7 +152,24 @@ constexpr bool MOTOR_R_INVERT = false;
  * bandwidth that build actually had, with the formula now correct. */
 #define PID_D_LPF_HZ      44.0f
 #define PID_I_LIMIT       0.05f
-#define TURN_KP           0.0040f  // yaw damping, throttle per deg/s
+/* Yaw damping. The yaw axis has no accelerometer to fall back on: this term
+ * is the WHOLE steering loop, so phase and sign matter more here than in the
+ * pitch loop. At 0.0040 a residual ±100 dps yaw swing (normal on a bumpy
+ * floor) commanded ±0.40 duty of differential - as much as the balance term
+ * itself - and one wheel stopped while the other drove, which twists the
+ * robot and rolls it over. Start low; `g<v>` tunes it live. */
+#define TURN_KP           0.0018f  // yaw damping, throttle per deg/s
+/* Hard limit on the differential term. Even with the right sign a large yaw
+ * rate should never be allowed to cancel the balance command: at base 0.40 a
+ * 0.42 differential is one dead wheel. 0.25 keeps both wheels driving through
+ * a normal yaw swing. `G<v>` sets it live. */
+#define TURN_MAX          0.25f    // clamp on |turn|, duty
+/* Sign of gz vs the chassis yaw. Positive chip Z is not guaranteed to point
+ * up, and a differential-drive yaw loop with the wrong sign is positive
+ * feedback: it spins, scrubs, and falls over. `Y` flips it live (disarmed
+ * only); this constant is the permanent value once the hand-twist test in
+ * docs/WIRING.md says which way is correct. */
+constexpr float IMU_YAW_SIGN = 1.0f;
 
 /* Integral gating (see pid.h): with no wheel feedback, a 0.1 deg error
  * would saturate the integrator into a constant push. Run only outside a
@@ -255,8 +273,6 @@ constexpr bool MOTOR_R_INVERT = false;
 #define RC_MAX_YAW_DPS    140.0f   // full stick sideways
 #define RC_LEAN_SLEW_DPS  25.0f    // command ramp, keeps the setpoint smooth
 #define RC_YAW_SLEW_DPS   600.0f
-
-constexpr float IMU_YAW_SIGN = 1.0f;   // flip to -1.0f if it spins by itself
 
 #define PIN_LED   48               // DevKitC-1 v1.0. Some clones use 38.
 #define PIN_VBAT  1                // ADC1_CH0 via 2:1 divider; not wired.

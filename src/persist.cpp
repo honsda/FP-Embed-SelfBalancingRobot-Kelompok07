@@ -40,8 +40,12 @@ constexpr uint32_t    kMagic     = 0xB17AB0B1u;
  *       known-good build (00c82fc): pitch = +atan2(ay, az), rate = +gy,
  *       MOTOR_*_INVERT false. Every value latched against the broken pair
  *       (sign = -1, a 30 deg trim, a 30 deg mount offset) is now meaningless
- *       and must be discarded, so bump the version and start clean. */
-constexpr uint16_t    kVersion   = 6;
+ *       and must be discarded, so bump the version and start clean.
+ *   v7: the pitch angle moved to atan2(-ax, az), the pair that matches the
+ *       measured chip frame and shares a sign with +gy. The old ay/az angle
+ *       was read from the roll plane, so every stored sign, trim and mount
+ *       offset was latched against a different estimator. Discard them. */
+constexpr uint16_t    kVersion   = 7;
 
 struct Blob {
   uint32_t magic;

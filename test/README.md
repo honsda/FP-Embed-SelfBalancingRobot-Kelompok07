@@ -47,13 +47,12 @@ Cara pakai:
 3. Tunggu sampai muncul `STILL - bias valid`.
 4. Miringkan robot **ke depan** dan perhatikan sumbu mana yang bergerak.
    Pada frame terpasang di proyek ini, poros roda sejajar chip **Y**,
-   sehingga `pitch` (dari `atan2(+ax, az)`) terbaca **positif** saat
-   miring ke depan, dan `gy` juga positif. Itu benar: sudut dan laju
-   harus searah, karena filter komplementer mengintegrasikan laju. Kalau
-   sudutnya `atan2(-ax, az)` tetapi lajunya `+gy`, filter berhenti di
-   `-theta` sementara akselerometer melaporkan `+theta`, dan loop kendali
-   terbalik. Jalankan `python check_axes.py` di root
-   proyek untuk memastikan sumbu sudut dan sumbu laju cocok; kalau modul
+   sehingga firmware memakai `pitch = atan2(-ax, az)` dengan laju `gy`.
+   Pada frame tangan-kanan, turunan `atan2(-ax, az)` adalah `+gy`, jadi
+   sudut dan laju **searah**. Kalau sudutnya `atan2(+ax, az)` tetapi lajunya
+   `+gy`, filter berhenti di `-theta` sementara akselerometer melaporkan
+   `+theta`, dan loop kendali terbalik. Jalankan `python check_axes.py` di
+   root proyek untuk memastikan sumbu sudut dan sumbu laju cocok; kalau modul
    terpasang berputar 90°, ubah `IMU_BALANCE_AXIS_Y`.
 5. Tekan `c` untuk mengukur ulang kapan saja.
 

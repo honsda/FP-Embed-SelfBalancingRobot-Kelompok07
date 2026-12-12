@@ -11,18 +11,24 @@
 /* MPU6050 over raw I2C: fixed sample rate, DLPF and optional data-ready
  * interrupt, without a library.
  *
- * Axis convention - restored to the build that actually balanced (00c82fc).
- * The wheel axle is parallel to chip Y, so gravity swings in the Y-Z plane:
- *   1 -> pitch = atan2(ay, az), rate = gy   (default, this chassis)
- *   0 -> pitch = atan2(-ax, ...), rate = gx (legacy mount)
+ * Axis convention - measured with check_axes.py, not derived from the
+ * datasheet. Tilting the robot forward swings chip X (ax) and rings gy, so
+ * the balance tilt lives in the X-Z plane: the ANGLE comes from X and the
+ * RATE from Y. Reading atan2(ay, az) here samples the roll plane (it barely
+ * moves on a forward lean) while integrating gy, so the filter runs on the
+ * gyro alone and the angle slowly decays toward roll.
  *
- * DO NOT try to re-derive this from the chip datasheet axes. The orientation
- * of the module on the chassis is a physical fact that no static analysis can
- * recover, and two separate attempts to "correct" it from the datasheet
- * produced a sign-flipped angle and an uncontrollable robot. The comment that
- * used to be here claimed atan2(+ax, az) on the strength of that reasoning;
- * it was wrong. If the robot drives away from the fall, the lever is `y`
- * (live loop-direction switch), not this function.
+ *   1 -> pitch = atan2(-ax, az), rate = gy   (default, this chassis)
+ *   0 -> pitch = atan2(-ax, ...), rate = gx  (legacy mount)
+ *
+ * The angle and the rate MUST share one sign. For a right-handed MPU frame
+ * d/dt atan2(-ax, az) = +gy, which is why the minus is there; atan2(+ax, az)
+ * would need -gy. Pairing +ax with +gy makes the filter settle on -theta
+ * while the accelerometer publishes +theta, which inverts the loop and looks
+ * exactly like a gain problem ("drives away from the fall and accelerates").
+ *
+ * Which absolute lean counts as forward is still a mounting fact no static
+ * analysis can settle: that is what the runtime `y` switch is for.
  */
 
 namespace {
@@ -133,17 +139,13 @@ inline void axisTilt(const float ax, const float ay, const float az,
                      float& accPitch, float& accRoll, float& rate,
                      float& rollRate) {
 #if IMU_BALANCE_AXIS_Y
-  /* Restored to the known-good pairing (commit 00c82fc). Do not "improve"
-   * this by reasoning about chip axes: the orientation of the module on the
-   * chassis is a physical fact that no static analysis can recover, and two
-   * attempts to derive it from the datasheet axes produced a sign-flipped
-   * angle and an uncontrollable robot. This pairing is the one that balanced.
-   *
-   *   +Y forward: level = ay ~ 0, az ~ +1 g. Tipping forward makes ay
-   *   positive, so pitch rises with the fall.
+  /* Measured frame: a forward tilt swings ax and rings gy (check_axes.py).
+   * The minus keeps the angle derivative equal to +gy on a right-handed
+   * frame: d/dt atan2(-ax, az) = +gy. atan2(+ax, az) would have to be paired
+   * with -gy. The roll pair follows the same rule: d/dt atan2(ay, az) = +gx.
    */
-  accPitch = atan2f( ay, az) * RAD_TO_DEG;
-  accRoll  = atan2f(-ax, sqrtf(ay * ay + az * az)) * RAD_TO_DEG;
+  accPitch = atan2f(-ax, az) * RAD_TO_DEG;
+  accRoll  = atan2f( ay, az) * RAD_TO_DEG;
   rate     = gy;
   rollRate = gx;
 #else

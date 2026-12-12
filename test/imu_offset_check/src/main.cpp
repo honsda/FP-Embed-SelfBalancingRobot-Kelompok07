@@ -20,11 +20,11 @@
  *
  * Use it before the first arm: put the robot level on the bench, open the
  * Serial Plotter at 115200. With the shipped mount (IMU_BALANCE_AXIS_Y = 1,
- * axle along chip Y) tilting the robot FORWARD makes `pitch` go POSITIVE and
- * the rate on `gy` go positive too. That is correct, and the two must share a
- * sign: the firmware uses `pitch = atan2(+ax, az)` and rate `gy`. Pairing
- * atan2(-ax, az) with +gy makes the complementary filter settle on -theta
- * while the accelerometer publishes +theta, which inverts the control loop.
+ * axle along chip Y) a FORWARD tilt makes `pitch` and `gy` share a sign:
+ * the firmware uses `pitch = atan2(-ax, az)` with rate `gy`, and on a
+ * right-handed frame d/dt atan2(-ax, az) = +gy. Pairing atan2(+ax, az) with
+ * +gy makes the complementary filter settle on -theta while the
+ * accelerometer publishes +theta, which inverts the control loop.
  */
 
 #include <Arduino.h>
@@ -96,7 +96,7 @@ static bool configure() {
   writeReg(R_SMPLRT_DIV, 1);          // 1000 / (1+1) = 500 Hz
   writeReg(R_CONFIG, 0x03);           // DLPF 44 Hz
   writeReg(R_GYRO_CONFIG, 0x08);      // +-500 dps
-  writeReg(R_ACCEL_CONFIG, 0x10);     // +-4 g
+  writeReg(R_ACCEL_CONFIG, 0x08);     // +-4 g (0x10 is +-8 g: halves resolution)
   writeReg(R_INT_PIN_CFG, 0x00);      // active-high, push-pull, 50 us
   writeReg(R_INT_ENABLE, 0x01);       // data-ready interrupt
   delay(50);
@@ -185,8 +185,8 @@ static void calibrate() {
                   var > 0 ? sqrtf(var) : 0.0f);
   }
 
-  const float pitch = atan2f(axg, azg) * RAD_TO_DEG;    // sumbu roda (IMU_BALANCE_AXIS_Y)
-  const float roll  = atan2f(ayg, azg) * RAD_TO_DEG;    // rotasi tentang X (mount lama)
+  const float pitch = atan2f(-axg, azg) * RAD_TO_DEG;   // sumbu roda (IMU_BALANCE_AXIS_Y)
+  const float roll  = atan2f( ayg, azg) * RAD_TO_DEG;   // rotasi tentang X (mount lama)
   Serial.printf("\n[sudut] pitch sumbu Y = %+.2f deg  (dipakai firmware)\n", pitch);
   Serial.printf("[sudut] roll  sumbu X = %+.2f deg  (mount lama)\n", roll);
   Serial.println("Kalau angka ini bukan ~0, miringkan/ratakan dudukan IMU dulu.");
@@ -240,8 +240,8 @@ void loop() {
   const float gy = r.gy / GYRO_LSB_PER_DPS - s_bias[1];
   const float gz = r.gz / GYRO_LSB_PER_DPS - s_bias[2];
 
-  const float pitch = atan2f(ax, az) * RAD_TO_DEG;
-  const float roll  = atan2f(ay, az) * RAD_TO_DEG;
+  const float pitch = atan2f(-ax, az) * RAD_TO_DEG;
+  const float roll  = atan2f( ay, az) * RAD_TO_DEG;
 
   if (millis() - lastPrint >= 50) {     // 20 Hz is plenty for a plotter
     lastPrint = millis();

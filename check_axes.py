@@ -2,19 +2,19 @@
 """Find out which physical axis is which, by watching you tilt the robot.
 
 WHY THIS EXISTS
-    src/imu.cpp picks the pitch angle from one axis and the pitch rate from
-    another:
+    The pitch ANGLE and the pitch RATE must come from the same rotation axis,
+    with the same sign:
 
-        accPitch = atan2f(ay, az)   -> responds to rotation about X
-        rate     = gy               -> that is rotation about Y
+        pitch = atan2f(-ax, az)   -> d/dt = +gy   (consistent)
+        rate  = gy
 
-    Those are 90 degrees apart.  One of the two is the wrong axis, and which
-    one depends on how the IMU board happens to be mounted - something no
-    amount of code reading can settle.  A 90 degree mismatch still "balances",
-    which is why it survives: the loop runs on the half that happens to be
-    right and merely loses its damping (or its gravity reference), so it feels
-    twitchy and drifts instead of falling over.  This script measures the
-    mounting instead of guessing it.
+    An earlier build read atan2f(ay, az) (the roll plane, 90 degrees away)
+    while integrating gy.  That still "balances" because the complementary
+    filter is ~99 % gyro at tau 0.35, so it survives on the rate alone and
+    merely loses its gravity reference: it drifts, and gyro bias sets a
+    standing lean.  Which physical axis moved, and which way, depends on how
+    the IMU board happens to be mounted - something no amount of code reading
+    can settle.  This script measures the mounting instead of guessing it.
 
 WHAT IT DOES
     Asks you to hold the robot level, then tilt it forward, then tilt it
@@ -209,28 +209,33 @@ def verdict(level, fwd, side):
 
     # Sign note.  The angle and the gyro rate must share ONE sign convention,
     # because the complementary filter integrates the rate and trusts the
-    # accelerometer only slowly.  For the wheel-parallel-to-chip-Y frame the
-    # consistent pair is atan2(+ax, az) with +gy: both are +theta_forward.
-    # The roll pair shows the rule - atan2(+ay, az) has derivative +gx, so it
-    # pairs with gx.  An earlier build used atan2(-ax, az) with +gy, which puts
-    # the angle and the rate in opposite directions; at tau 0.35 the filter is
-    # 99 % gyro integration, so it settled on -theta while the accelerometer
-    # published +theta and the controller was fed a sign-flipped angle.  That
-    # is not cosmetic: the loop inverts (wheels drive away from the fall, duty
-    # pins at 100 %, robot swings +-10 deg and falls).  So state the REQUIRED
-    # sign plainly and tell the user which constant to check.
+    # accelerometer only slowly.  On a right-handed MPU frame:
+    #
+    #     pitch = atan2(-ax, az)   ->  d/dt = +gy   (consistent)
+    #     pitch = atan2(+ax, az)   ->  d/dt = -gy   (needs the rate negated)
+    #
+    # The roll pair shows the same rule: d/dt atan2(+ay, az) = +gx.  Reading
+    # ay for pitch while integrating gy samples the roll plane by mistake: the
+    # filter runs on the gyro alone and the angle decays toward roll.  Pairing
+    # +ax with +gy is the other failure - the filter settles on -theta while
+    # the accelerometer publishes +theta, which inverts the loop.
+    #
+    # The absolute sign that makes a forward lean "positive" is still a
+    # mounting fact.  With pitch = atan2(-ax, az), a forward lean that makes
+    # ax positive gives a NEGATIVE raw angle, so IMU_PITCH_SIGN = -1.0f is
+    # needed to publish it positive (pid.h expects positive = drive forward).
     if pitch_accel == "x":
-        fwd_raw = "POSITIVE" if dax > 0 else "NEGATIVE"
+        fwd_raw = "NEGATIVE" if dax > 0 else "POSITIVE"   # angle uses -ax
+        sign_hint = "-1.0f" if dax > 0 else "+1.0f"
     else:
         fwd_raw = "POSITIVE" if day > 0 else "NEGATIVE"
+        sign_hint = "+1.0f" if day > 0 else "-1.0f"
     say(f"  raw atan2() angle for a forward lean: {fwd_raw}  ({dax:+.2f} g on "
         f"{pitch_accel})")
     say("  the published pitch must come out POSITIVE for a forward lean,")
     say("  AND the gyro axis must ring with the same sign as that angle.")
-    if fwd_raw == "POSITIVE":
-        say("  -> that needs IMU_PITCH_SIGN = +1.0f. Check config.h.")
-    else:
-        say("  -> that needs IMU_PITCH_SIGN = -1.0f. Check config.h.")
+    say(f"  -> consistent pair on this frame needs IMU_PITCH_SIGN = "
+        f"{sign_hint}. Check config.h.")
     say("  A wrong sign does NOT look like bad gains: the wheels drive away")
     say("  from the fall, duty pins at 100 %, and it falls within seconds.")
     say()
@@ -254,7 +259,8 @@ def verdict(level, fwd, side):
         say("      the sideways tilt angle.  With no real gravity reference, gyro")
         say("      bias sets the standing lean - the 'standing lean = bias x tau'")
         say("      behaviour, which is why IMU_LPF_TAU_S was so touchy.")
-        say(f"      Fix: accPitch from the X-Z plane (atan2(ax, az)).")
+        say(f"      Fix: accPitch from the X-Z plane (atan2(-ax, az)), "
+            f"paired with +gy.")
     elif pitch_accel == "x" and pitch_gyro != "y":
         say("      The ANGLE axis (X) is right and the RATE axis is wrong.")
         say("      The D term is damping the wrong axis, so the loop has no usable")
