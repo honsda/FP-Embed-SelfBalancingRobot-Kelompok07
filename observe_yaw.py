@@ -33,7 +33,7 @@ READING THE TABLE
     turn    differential actually applied: L = out - turn, R = out + turn
     diff    R - L, should be 2*turn (clamped at the mixer)
     head    heading integrated from the controller's signed yaw rate
-    flags   SPIN / YAWD / ONE / SAT / CLAMP / ROLL / TILT / I-SAT / LAG
+    flags   SPIN / YAWD / ONE / SAT / CLAMP / ROLL / TILT / I-SAT / RAIL / LAG
 
     A SPIN flag with turn near +clamp or -clamp all the time, while the robot
     really is rotating, is the signature of inverted feedback: the differential
@@ -143,6 +143,10 @@ def flags_for(st, yaw_signed, yaw_mean, turn, turn_max, spin_dps):
         ilim = fnum(st, "i_limit", 0.0)
         if ilim > 0 and abs(fnum(st, "i_term", 0.0)) >= ilim * 0.9:
             flags.append("I-SAT")
+        # pidOut is unclamped; the mixer base is clamped to +-1, so this is the
+        # point where one wheel railed and the yaw differential gets clipped.
+        if abs(fnum(st, "out", 0.0)) > 0.95:
+            flags.append("RAIL")
     return " ".join(flags)
 
 
@@ -355,7 +359,7 @@ def main():
                     "\r%-7s %+6.1f %+6.1f %+7.0f %+6.2f %+6.2f %+6.2f %+6.2f"
                     " %+6.2f %+6.0f  %-28s" %
                     (str(st.get("mode", "?"))[:7], pitch, roll, gz, l, r, diff,
-                     turn, iterm, heading, flags[:28]))
+                     turn, iterm, heading, flags[:40]))
                 sys.stdout.write("\033[K")
                 sys.stdout.flush()
             elif samples % max(1, int(args.hz / 2)) == 0:
@@ -386,6 +390,12 @@ def main():
                      "integrator is holding a lean, so it keeps accelerating" %
                      (iterm, fnum(st, "i_limit", 0.0),
                       fnum(st, "pitch", 0.0), fnum(st, "sp", 0.0)))
+
+            if "RAIL" in flags:
+                note("RAIL", now,
+                     "out=%+.2f pitch=%+.1f - the balance base is at the "
+                     "duty rail, so the yaw differential is being clipped"
+                     % (fnum(st, "out", 0.0), fnum(st, "pitch", 0.0)))
 
             if series:
                 series["t"].append(t)
