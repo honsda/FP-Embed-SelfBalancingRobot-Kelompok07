@@ -338,9 +338,10 @@ Satu-satunya massa yang tidak tercantum di PDF adalah baterai. Pack
 ```text
 error      = pitch − setpoint
 out        = Kp·error + Ki·∫error dt + Kd·rate      (dibatasi ±1)
-motorL     = out + yaw_correction
-motorR     = out − yaw_correction
-yaw_correction = clamp(TURN_KP · (yaw_rate − yaw_target), ±TURN_MAX)
+yaw_correction = clamp(TURN_KP · (yaw_target − yaw_rate), ±TURN_MAX)
+base       = clamp(out, −(1−|yaw_correction|), 1−|yaw_correction|)
+motorL     = base − yaw_correction
+motorR     = base + yaw_correction
 ```
 
 * **Derivative on measurement** (`+Kd·rate`, dengan `rate` dari giroskop)
@@ -366,15 +367,21 @@ yaw_correction = clamp(TURN_KP · (yaw_rate − yaw_target), ±TURN_MAX)
   karena tanpa batas, ayunan yaw besar dapat menghapus seluruh perintah
   balancing pada satu roda (roda itu berhenti, roda lain mendorong) dan robot
   berputar lalu jatuh. Tanda giroskop Z dapat dibalik *live* dengan `Y!`;
-  gain dan batasnya dengan `g<v>` dan `G<v>`.
+  gain dan batasnya dengan `g<v>` dan `G<v`.
+* **Basis menyisakan ruang untuk diferensial.** Sebelum dijumlahkan, `base`
+  dibatasi ke `±(1 − |yaw_correction|)`. Kalau tiap roda di-*clamp*
+  sendiri-sendiri, saat `base` sudah mentok satu roda ikut mentok sehingga
+  hanya sebagian koreksi yaw yang sampai ke motor — tepat ketika robot sedang
+  melaju cepat. Mengorbankan sedikit dorongan demi `2·turn` penuh membuat
+  loop kemudi tetap punya kuasa saat loop balancing jenuh.
 
 ### 6.3 Gain bawaan
 
 | Parameter | Nilai | Keterangan |
 |---|---:|---|
-| `PID_KP` | 0,120 | throttle per derajat kemiringan |
-| `PID_KI` | 0,030 | throttle per derajat·detik |
-| `PID_KD` | 0,012 | throttle per derajat/detik |
+| `PID_KP` | 0,280 | throttle per derajat kemiringan |
+| `PID_KI` | 0,050 | throttle per derajat·detik |
+| `PID_KD` | 0,008 | throttle per derajat/detik |
 | `PID_I_LIMIT` | 0,05 | batas integral (di bawah rentang output) |
 | `PID_I_BAND_DEG` | 0,5 | di bawah galat ini integrator tidak mengisi |
 | `PID_I_LEAK_HZ` | 2,0 | laju luruh integrator di dalam pita (τ = 0,5 s) |
@@ -451,14 +458,19 @@ Sambungkan PC ke AP `BalanceBot` (`balance123`), lalu:
 ```bash
 python observe_yaw.py --plot
 python observe_yaw.py --duration 30 --csv yaw_run.csv
+python observe_yaw.py --duration 20 --csv yaw_armed.csv --flightlog trace_armed.csv
 python observe_yaw.py --flip          # balik tanda yaw saat DISARMED
 ```
 
 Skrip membaca `/api/state` dan menampilkan `gz` mentah, `turn` yang benar-benar
-dikirim ke mixer, `L`/`R`, selisih `R-L`, dan heading hasil integrasi. Flag
-`SPIN`, `ONE`, `SAT`, dan `CLAMP` menunjukkan robot berputar, satu roda
-di-nol-kan, duty mentok, atau koreksi yaw kena batas. `Ctrl-C` mengirim `d`
-secara default supaya motor tidak tertinggal dalam keadaan ARMED.
+dikirim ke mixer, `L`/`R`, selisih `R-L`, suku integral, dan heading hasil
+integrasi. Flag `SPIN`, `YAWD`, `ONE`, `SAT`, `CLAMP`, `I-SAT`, `RAIL`, `ROLL`,
+`TILT`, dan `LAG` menunjukkan robot berputar, yaw rata-rata satu arah, satu
+roda di-nol-kan, duty mentok, koreksi yaw kena batas, integrator menahan *lean*,
+`base` balancing menyentuh rel (sehingga diferensial terpotong), kemiringan
+samping, sudut ekstrem, atau loop kendali tertunda Wi-Fi. `--flightlog`
+mengunduh rekaman 100 Hz setelah berhenti. `Ctrl-C` mengirim `d` secara default
+supaya motor tidak tertinggal dalam keadaan ARMED.
 
 Kalau `turn` selalu mentok searah dengan putaran,umpan balik yaw kemungkinan
 terbalik: disarm, jalankan `--flip`, arm lagi, dan bandingkan. Ini setara

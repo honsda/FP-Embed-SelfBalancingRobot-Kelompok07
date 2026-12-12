@@ -582,6 +582,16 @@ void step() {
   s_turn              = clampf(s_turnKp * (s_yaw - yawMeas),
                                -s_turnMax, s_turnMax);
 
+  /* Keep the differential intact at the duty rail. Clamping each wheel
+   * separately (base - turn, base + turn) looks harmless, but when the
+   * balance base is already at +-1 the wheel that gets `turn` added is
+   * pinned, so only half the requested differential reaches the motors -
+   * exactly when the robot is running fast and needs the steering most.
+   * Lowering the base by |turn| instead costs some thrust but always
+   * delivers 2*turn of yaw authority. */
+  const float headroom = 1.0f - fabsf(s_turn);
+  base = clampf(base, -headroom, headroom);
+
   s_outL = clampf(base - s_turn, -1.0f, 1.0f);
   s_outR = clampf(base + s_turn, -1.0f, 1.0f);
 

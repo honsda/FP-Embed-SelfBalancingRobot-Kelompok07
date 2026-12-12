@@ -188,6 +188,15 @@ The differential is also clamped to `TURN_MAX` so a large yaw swing can never
 zero one wheel against the balance command. `g<v>` and `G<v>` tune the gain
 and the clamp without a reflash.
 
+The base is additionally limited to `1 - |turn|` before the differential is
+added. Clamping the two wheels separately seems equivalent, but once the
+balance base reaches the rail the wheel that gets `turn` added is already
+pinned, so only part of the requested differential reaches the motors. That
+loss lands exactly when the robot is running fast, and a runaway then turns
+into a spin and a roll. Trading a little thrust for the full `2·turn` of yaw
+authority keeps the steering loop able to work while the balance loop is
+saturated.
+
 ### Dead-man timer
 
 `setDrive()` only records a timestamp. The control task checks it every
