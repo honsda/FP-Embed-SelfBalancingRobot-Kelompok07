@@ -57,7 +57,9 @@ import time
 import urllib.parse
 
 DEFAULT_HOST = "192.168.4.1"
-DEFAULT_HZ = 20.0
+# The AP needs ~56 ms per /api/state and stalls for whole seconds under motor
+# load, so a fast poll only adds contention. 5 Hz is the useful ceiling.
+DEFAULT_HZ = 5.0
 
 
 class Bot:
@@ -162,7 +164,8 @@ def main():
                     help="robot IP or mDNS name (default %s)" % DEFAULT_HOST)
     ap.add_argument("--port", type=int, default=80)
     ap.add_argument("--hz", type=float, default=DEFAULT_HZ,
-                    help="poll rate (default %.0f Hz)" % DEFAULT_HZ)
+                    help="poll rate (default %.0f Hz; the AP cannot do much "
+                         "better)" % DEFAULT_HZ)
     ap.add_argument("--duration", type=float, default=0.0,
                     help="stop after N seconds (0 = until Ctrl-C)")
     ap.add_argument("--csv", metavar="FILE", help="write samples to CSV")

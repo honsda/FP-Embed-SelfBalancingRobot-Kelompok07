@@ -443,6 +443,7 @@ sedang diubah.
 | `check_axes.py` | ukur pemasangan IMU: sumbu sudut vs sumbu laju | `python check_axes.py --port COM15` |
 | `autotune.py` | cari gain otomatis lewat Wi-Fi + rekaman 100 Hz | `python autotune.py --ping` / `python autotune.py` |
 | `observe_yaw.py` | monitor yaw/diferensial langsung lewat Wi-Fi (robot berputar) | `python observe_yaw.py --plot` |
+| `analyze_flight.py` | ringkas loop pitch dari rekaman 100 Hz (`pitch` sd, puncak DFT, *accel leak*, saturasi) | `python analyze_flight.py trace.csv --tau 0.35` |
 
 Monitor:
 
@@ -610,7 +611,56 @@ benar. Jika terbalik, ubah `MOTOR_L_INVERT` / `MOTOR_R_INVERT` di
 > Selama itu `z` menjawab `gyro bias still settling`. Lihat `bias_y` dan
 > `lean_from_bias` pada perintah `s`.
 
-### 7.5 Grafik Serial Plotter
+### 7.5 Loop pitch: satu perubahan, satu rekaman 100 Hz
+
+Setelah tanda yaw benar, sisa masalah biasanya osilasi pitch cepat (~4–6 Hz)
+yang membuat `out` menyentuh rel. Jangan menilai loop ini dari tabel Wi-Fi:
+satu `/api/state` butuh ~56 ms dan link bisa putus beberapa detik saat motor
+berbeban. Rekaman *on-board* 100 Hz adalah satu-satunya alat yang cukup cepat.
+
+**Penting:** rekaman menumpuk antar sesi arm. Hapus dulu (`l0` atau
+`/api/log?erase=1`), kalau tidak blok lama dari boot sebelumnya ikut terbaca
+dan terlihat seperti putaran 300 °/s yang sudah diperbaiki.
+
+Urutan satu putaran uji:
+
+```bash
+# 1. Kalibrasi dan biarkan DISARMED ~4 s supaya bias sisa dipelajari.
+#    `s` menampilkan lean_from_bias = bias_y x tau; harus mendekati 0.
+#    (ketik lewat monitor serial atau --cmd)
+c
+s
+
+# 2. Ubah SATU hal saja, lalu arm dan jalankan ~15-20 s.
+f1.0        # naikkan tau filter (0.35 -> 1.0), atau
+p0.20       # turunkan Kp (0.280 -> 0.20), atau
+k0.006      # turunkan Kd (0.008 -> 0.006), atau
+j0.04       # turunkan kick (0.080 -> 0.04)
+
+# 3. Disarm, lalu unduh dan analisis.
+curl "http://192.168.4.1/api/log?erase=1"          # sebelum run berikutnya
+curl -o trace.csv "http://192.168.4.1/api/log"
+python analyze_flight.py trace.csv --tau 1.0
+```
+
+Atau sekaligus lewat skrip (yang menghapus rekaman sebelum *arm*):
+
+```bash
+python observe_yaw.py --duration 20 --hz 5 --clear-log \
+                      --flightlog trace_clean.csv --arm
+```
+
+Yang dibandingkan antar baris: `sd_p` (pitch sd), puncak `peaks(>2Hz)`,
+`sat`/`rail`, dan `lean_from_bias` dari `s`.
+
+Catatan `tau`: menaikkan tau menekan kebocoran sudut akselerometer
+(`accPitch` bergoyang ±20° saat robot mengerem/maju), tetapi setiap 1 °/s bias
+giroskop sisa menjadi `1 x tau` derajat *lean*. Kalau `lean_from_bias` tidak
+mendekati 0 setelah menunggu disarmed, jangan pakai tau besar — perbaiki bias
+dulu (`c`), baru naikkan tau. Ubah satu parameter per run supaya penyebab
+perubahan `sd_p` jelas.
+
+### 7.6 Grafik Serial Plotter
 
 Firmware mengirim stream berikut saat perintah `v` diaktifkan:
 
