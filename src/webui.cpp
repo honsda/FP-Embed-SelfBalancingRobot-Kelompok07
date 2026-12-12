@@ -39,8 +39,10 @@ String stateJson() {
   control::gains(&kp, &ki, &kd);
   float tp, ti, td;
   control::pidTerms(&tp, &ti, &td);
+  float tkp = 0.0f, tmax = 0.0f;
+  control::turn(&tkp, &tmax);
 
-  char b[768];
+  char b[896];
   snprintf(b, sizeof(b),
            "{\"mode\":\"%s\",\"pitch\":%.2f,\"acc\":%.2f,\"rate\":%.1f,\"sp\":%.2f,"
            "\"out\":%.3f,\"l\":%.3f,\"r\":%.3f,"
@@ -54,6 +56,8 @@ String stateJson() {
            "\"ax\":%.3f,\"ay\":%.3f,\"az\":%.3f,"
            "\"gx\":%.2f,\"gy\":%.2f,\"gz\":%.2f,"
            "\"roll\":%.2f,\"yaw\":%.2f,\"imu_dt\":%.3f,\"imu\":%s,"
+           "\"yaw_sign\":%.0f,\"turn_kp\":%.4f,\"turn_max\":%.2f,"
+           "\"turn\":%.3f,"
            "\"gyro_bias\":%.2f,\"sign\":%.0f,\"mount\":%.2f,"
            "\"blynk\":%s}",
            modeName(shared::mode()), m.pitch, m.accPitch, m.pitchRate,
@@ -70,6 +74,8 @@ String stateJson() {
            m.gx, m.gy, m.gz,
            m.roll, m.yawRate, m.dt * 1000.0f,
            m.valid ? "true" : "false",
+           (double)control::yawSign(), (double)tkp, (double)tmax,
+           d.turn,
            imu::gyroBiasDps(), imu::pitchSign(), imu::pitchOffset(),
            blynkcloud::connected() ? "true" : "false");
   return String(b);

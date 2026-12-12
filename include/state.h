@@ -35,6 +35,7 @@ struct DriveState {
   float    throttleL;
   float    throttleR;
   float    pidOut;
+  float    turn;       // yaw differential actually applied, duty
   float    setpoint;
   uint32_t loops;
   uint32_t faults;

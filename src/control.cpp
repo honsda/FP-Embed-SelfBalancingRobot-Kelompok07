@@ -51,6 +51,7 @@ float    s_turnKp   = TURN_KP;
 float    s_turnMax  = TURN_MAX;
 float    s_yawSign  = IMU_YAW_SIGN;
 float    s_outL = 0.0f, s_outR = 0.0f;
+float    s_turn = 0.0f;   // last applied yaw differential, for telemetry
 uint32_t s_loops  = 0;
 uint32_t s_faults = 0;
 bool     s_armed  = false;
@@ -248,6 +249,7 @@ void publish() {
   d.throttleL = s_outL;
   d.throttleR = s_outR;
   d.pidOut    = s_pid.p() + s_pid.i() + s_pid.d();
+  d.turn      = s_turn;
   d.setpoint  = effectiveSetpoint();
   d.loops     = s_loops;
   d.faults    = s_faults;
@@ -264,6 +266,7 @@ void disarm(const char* why) {
   s_mode = BotMode::DISARMED;
   s_outL = 0.0f;
   s_outR = 0.0f;
+  s_turn = 0.0f;
   s_left.coast();
   s_right.coast();
 }
@@ -501,6 +504,7 @@ void step() {
 #endif
     }
     s_outL = s_outR = 0.0f;
+    s_turn = 0.0f;
     s_left.coast();
     s_right.coast();
     publish();
@@ -514,6 +518,7 @@ void step() {
   if (s_testUntil != 0) {
     if (now < s_testUntil) {
       s_outL = s_outR = s_testDuty;
+      s_turn = 0.0f;
       s_mode = BotMode::DISARMED;
       s_left.set(s_testDuty);
       s_right.set(s_testDuty);
@@ -531,6 +536,7 @@ void step() {
   if (!s_armed) {
     if (s_mode != BotMode::CALIBRATING) s_mode = BotMode::DISARMED;
     s_outL = s_outR = 0.0f;
+    s_turn = 0.0f;
     s_left.coast();
     s_right.coast();
     publish();
@@ -573,11 +579,11 @@ void step() {
    * only one wheel" symptom, and it is a steering-loop fault, not a tilt-axis
    * one. */
   const float yawMeas = s_yawSign * imu.yawRate;
-  const float turn    = clampf(s_turnKp * (s_yaw - yawMeas),
+  s_turn              = clampf(s_turnKp * (s_yaw - yawMeas),
                                -s_turnMax, s_turnMax);
 
-  s_outL = clampf(base - turn, -1.0f, 1.0f);
-  s_outR = clampf(base + turn, -1.0f, 1.0f);
+  s_outL = clampf(base - s_turn, -1.0f, 1.0f);
+  s_outR = clampf(base + s_turn, -1.0f, 1.0f);
 
   s_left.set(s_outL);
   s_right.set(s_outR);

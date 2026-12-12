@@ -160,6 +160,11 @@ whole balance loop. It also cannot fix a left/right channel swap — swapping
 `AO1/AO2` with `BO1/BO2` inverts only the differential, which is exactly what a
 wrong yaw sign looks like.
 
+For a live view of the differential while it happens, connect to the robot's
+AP and run `python observe_yaw.py --plot`; the `turn` and `L`/`R` columns show
+the mixer output, and the `SPIN`/`CLAMP` flags show whether the steering loop
+is fighting the rotation or driving it.
+
 ---
 
 ## Electrical review — read before powering up

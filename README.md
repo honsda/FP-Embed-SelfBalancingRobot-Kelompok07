@@ -435,6 +435,7 @@ sedang diubah.
 | `test/motor_pwm_test` | tes arah dan kecepatan motor (roda diangkat) | `pio run -d test/motor_pwm_test -t upload` |
 | `check_axes.py` | ukur pemasangan IMU: sumbu sudut vs sumbu laju | `python check_axes.py --port COM15` |
 | `autotune.py` | cari gain otomatis lewat Wi-Fi + rekaman 100 Hz | `python autotune.py --ping` / `python autotune.py` |
+| `observe_yaw.py` | monitor yaw/diferensial langsung lewat Wi-Fi (robot berputar) | `python observe_yaw.py --plot` |
 
 Monitor:
 
@@ -443,7 +444,28 @@ pio device monitor -d test/imu_offset_check
 pio device monitor -d test/motor_pwm_test
 ```
 
-### 7.1 Cek offset IMU
+### 7.1 Robot berputar: lihat loop yaw lewat Wi-Fi
+
+Sambungkan PC ke AP `BalanceBot` (`balance123`), lalu:
+
+```bash
+python observe_yaw.py --plot
+python observe_yaw.py --duration 30 --csv yaw_run.csv
+python observe_yaw.py --flip          # balik tanda yaw saat DISARMED
+```
+
+Skrip membaca `/api/state` dan menampilkan `gz` mentah, `turn` yang benar-benar
+dikirim ke mixer, `L`/`R`, selisih `R-L`, dan heading hasil integrasi. Flag
+`SPIN`, `ONE`, `SAT`, dan `CLAMP` menunjukkan robot berputar, satu roda
+di-nol-kan, duty mentok, atau koreksi yaw kena batas. `Ctrl-C` mengirim `d`
+secara default supaya motor tidak tertinggal dalam keadaan ARMED.
+
+Kalau `turn` selalu mentok searah dengan putaran,umpan balik yaw kemungkinan
+terbalik: disarm, jalankan `--flip`, arm lagi, dan bandingkan. Ini setara
+dengan menukar konektor kanal kiri/kanan; jangan membalik kedua
+`MOTOR_*_INVERT` karena itu membalik loop balancing.
+
+### 7.2 Cek offset IMU
 
 Contoh keluaran `imu_offset_check`:
 
@@ -470,7 +492,7 @@ Kriteria:
   `0x70` (MPU6500-compatible) dan tetap berfungsi normal.
 * *Spread* giroskop < 4 °/s. Jika lebih, robot bergerak saat pengukuran.
 * `|a|` sekitar 1,00 g.
-* Sumbu sudah dicek dengan `python check_axes.py` (lihat §7.3 langkah 1).
+* Sumbu sudah dicek dengan `python check_axes.py` (lihat §7.2 langkah 1).
   Miringkan robot ke depan: `pitch` harus **positif dan besar** (bukan ~0).
   `~0` berarti sumbu sudut salah. **Negatif** berarti tandanya salah.
 
@@ -522,7 +544,7 @@ Kriteria:
 > dan tidak ada gain yang bisa menyelamatkannya. Tanda yang benar memberi
 > `corr(err, rate) < 0` pada flight log. Tanda yang salah memberi **positif**.
 
-### 7.2 Tes motor
+### 7.3 Tes motor
 
 Menu `motor_pwm_test`:
 
@@ -538,7 +560,7 @@ serta *dead-man timer* 4 detik. Kedua roda harus berputar pada arah yang
 benar. Jika terbalik, ubah `MOTOR_L_INVERT` / `MOTOR_R_INVERT` di
 `include/config.h` (atau konstanta di alat uji), bukan menyolder ulang kabel.
 
-### 7.3 Urutan bring-up
+### 7.4 Urutan bring-up
 
 1. Set Buck A = 5,0 V dan Buck B = 6,0 V **tanpa beban**.
 2. Beri daya ESP32 saja. Pastikan serial menampilkan `WHO_AM_I` yang dikenal
@@ -548,7 +570,7 @@ benar. Jika terbalik, ubah `MOTOR_L_INVERT` / `MOTOR_R_INVERT` di
    sumbu laju cocok (`IMU_BALANCE_AXIS_Y`). Pada frame ini sumbu roda
    sejajar chip **Y**, jadi pitch = `atan2(-ax, az)` dengan laju `gy`, dan
    `IMU_PITCH_SIGN = -1.0f` pada build ini. Yang wajib benar adalah sudut dan
-   laju **searah**; arah absolutnya ditentukan perintah `y` (lihat §7.1).
+   laju **searah**; arah absolutnya ditentukan perintah `y` (lihat §7.2).
    Miringkan ke depan: catat tanda `pitch`. Lalu putar roda dengan `m0.3` —
    keduanya harus menuju arah yang sama dengan kemiringan itu.
 4. Hubungkan motor dengan **roda diangkat**. *Arm* dan cek respons terhadap
@@ -569,7 +591,7 @@ benar. Jika terbalik, ubah `MOTOR_L_INVERT` / `MOTOR_R_INVERT` di
 > Selama itu `z` menjawab `gyro bias still settling`. Lihat `bias_y` dan
 > `lean_from_bias` pada perintah `s`.
 
-### 7.4 Grafik Serial Plotter
+### 7.5 Grafik Serial Plotter
 
 Firmware mengirim stream berikut saat perintah `v` diaktifkan:
 
@@ -948,11 +970,15 @@ curl "http://192.168.4.1/api/cmd?c=a"
 curl "http://192.168.4.1/api/drive?l=2.5&y=0"
 ```
 
+`/api/state` juga memuat `yaw_sign`, `turn_kp`, `turn_max`, dan `turn` (diferensial yang benar-benar dikirim ke mixer), sehingga `observe_yaw.py` bisa memisahkan masalah *balancing* dari masalah *steering*.
+
 ### 10.5 Perintah konsol
 | Perintah | Aksi |
 |---|---|
 | `a` / `d` | *arm* / *disarm* |
 | `y` | tampilkan arah loop; `y!` membaliknya. Ini saklar yang memperbaiki "robot melaju menjauhi arah jatuh". Trim otomatis di-reset. **Tersimpan ke flash lewat `S`** |
+| `Y` | tampilkan tanda yaw; `Y!` membalik tanda giroskop Z. Hanya saat *disarmed*. Ini runtime saja — nilai permanen ada di `IMU_YAW_SIGN` |
+| `g0.0018` / `G0.25` | ubah gain redaman yaw / batas diferensial langsung. Tanpa argumen = query |
 | `z` | nol-kan *setpoint* (kemiringan sekarang = tegak). Ditolak bila robot benar-benar bergerak; dinilai atas jendela 2 detik, bukan sesaat. Lihat `HOLD_MAX_SPREAD_DEG` / `HOLD_MAX_TREND_DEG`. **Otomatis tersimpan ke flash** |
 | `t1.5` | *setpoint* +1,5°. `t` tanpa argumen hanya menanyakan nilai sekarang |
 | `c` | kalibrasi ulang giroskop (pegang diam) |
