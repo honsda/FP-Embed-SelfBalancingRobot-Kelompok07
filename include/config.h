@@ -166,10 +166,15 @@ constexpr bool MOTOR_R_INVERT = false;
 #define TURN_MAX          0.25f    // clamp on |turn|, duty
 /* Sign of gz vs the chassis yaw. Positive chip Z is not guaranteed to point
  * up, and a differential-drive yaw loop with the wrong sign is positive
- * feedback: it spins, scrubs, and falls over. `Y` flips it live (disarmed
- * only); this constant is the permanent value once the hand-twist test in
- * docs/WIRING.md says which way is correct. */
-constexpr float IMU_YAW_SIGN = 1.0f;
+ * feedback: it spins, scrubs, and falls over.
+ *
+ * This build measured -1.0f from an armed flight log, not from the axis
+ * sketches: fit d(yawRate)/dt against the applied differential and it came
+ * out with the wrong sign over 462 quiet samples at every lag from 0 to
+ * 200 ms, i.e. `turn` was accelerating the rotation it was supposed to damp.
+ * The spin then grew until TURN_MAX saturated and the robot rolled over.
+ * `Y` flips it live (disarmed only) if a rewiring changes the answer. */
+constexpr float IMU_YAW_SIGN = -1.0f;
 
 /* Integral gating (see pid.h): with no wheel feedback, a 0.1 deg error
  * would saturate the integrator into a constant push. Run only outside a

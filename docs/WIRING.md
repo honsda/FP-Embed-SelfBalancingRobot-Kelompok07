@@ -155,6 +155,14 @@ term from one side. Check it before blaming the tilt axis:
 6. Set the working sign as `IMU_YAW_SIGN` in `include/config.h`; `Y` is a
    runtime test and is not saved to flash.
 
+**This build measured `IMU_YAW_SIGN = -1.0f`.** An armed flight log was fitted
+as `d(yawRate)/dt = a·turn + c`: `a` came out negative (−504 at zero lag,
+stronger with lag) over 462 samples with |pitch| and |roll| under 8°, so the
+applied differential was accelerating the rotation instead of damping it. The
+spin grew until `TURN_MAX` saturated, then the robot rolled over. The result is
+only valid for the current wiring: re-run the twist test after any motor or IMU
+remount and change the constant if it flips.
+
 Do **not** flip both `MOTOR_*_INVERT` flags to fix a spin: that inverts the
 whole balance loop. It also cannot fix a left/right channel swap — swapping
 `AO1/AO2` with `BO1/BO2` inverts only the differential, which is exactly what a

@@ -184,6 +184,10 @@ If the robot slowly spins with the stick centred, the gyro's Z axis is
 mounted inverted relative to the wheels: flip `IMU_YAW_SIGN` in `config.h`
 rather than editing the maths. The `Y` command flips it live (disarmed only)
 for the hand-twist test described in `docs/WIRING.md`; `Y!` twice restores it.
+This build uses **-1.0f**, measured by fitting the armed flight log
+(`d(yawRate)/dt` against the applied differential) rather than inferred from
+the axes; the sign is a property of the motor/IMU wiring, so it must be
+re-checked after either is changed.
 The differential is also clamped to `TURN_MAX` so a large yaw swing can never
 zero one wheel against the balance command. `g<v>` and `G<v>` tune the gain
 and the clamp without a reflash.

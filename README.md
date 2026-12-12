@@ -472,10 +472,16 @@ samping, sudut ekstrem, atau loop kendali tertunda Wi-Fi. `--flightlog`
 mengunduh rekaman 100 Hz setelah berhenti. `Ctrl-C` mengirim `d` secara default
 supaya motor tidak tertinggal dalam keadaan ARMED.
 
-Kalau `turn` selalu mentok searah dengan putaran,umpan balik yaw kemungkinan
-terbalik: disarm, jalankan `--flip`, arm lagi, dan bandingkan. Ini setara
-dengan menukar konektor kanal kiri/kanan; jangan membalik kedua
-`MOTOR_*_INVERT` karena itu membalik loop balancing.
+Kalau robot berputar makin cepat sementara `turn` mentok di arah yang
+seharusnya melawan, berarti umpan balik yaw masih terbalik: disarm, jalankan
+`--flip`, arm lagi, dan bandingkan. Ini setara dengan menukar konektor kanal
+kiri/kanan; jangan membalik kedua `MOTOR_*_INVERT` karena itu membalik loop
+balancing.
+
+Build ini sudah memakai `IMU_YAW_SIGN = -1.0f`, diukur dari rekaman 100 Hz
+(`d(yawRate)/dt` versus `turn`), bukan dari sketsa sumbu. Kalau kabel motor
+atau dudukan IMU diubah, ulangi tes puntir di `docs/WIRING.md` sebelum
+mempercayai tanda itu lagi.
 
 ### 7.2 Cek offset IMU
 
