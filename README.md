@@ -14,13 +14,11 @@ Laporan Proyek Akhir · Mata Kuliah Embedded System · Kelompok 07
 
 ## Daftar anggota
 
-<!-- Ganti tanda titik-titik dengan nama, NIM, dan pembagian tugas. -->
-
 | No | Nama | NIM | Tugas |
 |---:|---|---|---|
-| 1 | … | … | … |
-| 2 | … | … | … |
-| 3 | … | … | … |
+| 1 | Muhammad Abdullah | 5024241002 | Pemrograman, tuning, laporan |
+| 2 | Abdullah Faqiih Fadhlurrahman | 5024241092 | Elektronika, mekanik |
+| 3 | Dien Fadillah Prihardini | 5024241051 | Elektronika, mekanik |
 
 ---
 
