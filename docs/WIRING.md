@@ -69,21 +69,23 @@ the gyro's **Y** axis. So the wheel axle is parallel to **chip Y**, gravity
 swings in the chip X–Z plane, and the firmware uses:
 
 ```text
-pitch = atan2(+ax, az)     rate = gy
+pitch = atan2(-ax, az)     rate = gy
 ```
 
 Keep `IMU_BALANCE_AXIS_Y 1` for this frame. Mount the MPU6050 flat; the
 label on the silkscreen is less important than the axes you measure.
 
-The `+` matters, and not as a label. The complementary filter integrates the
-rate and only slowly trusts the accelerometer (~99 % gyro at `tau` 0.35), so
-the angle and the rate must describe the *same* direction. The roll pair in
-`axisTilt()` shows the rule: `atan2(+ay, az)` has derivative `+gx`, so it is
-paired with `+gx`. By symmetry pitch is `atan2(+ax, az)` paired with `+gy`.
-Using `atan2(-ax, az)` with `+gy` — an earlier version of this firmware —
-makes the filter settle on `-theta` while the accelerometer publishes
-`+theta`. The controller then gets a sign-flipped angle and the robot is
-uncontrollable, no matter what the gains are.
+The sign of the angle term is not a label. The complementary filter
+integrates the rate and only slowly trusts the accelerometer (~99 % gyro at
+`tau` 0.35), so the angle and the rate must describe the *same* direction.
+On a right-handed MPU frame the roll pair in `axisTilt()` shows the rule:
+`atan2(+ay, az)` has derivative `+gx`, so it is paired with `+gx`. Pitch is
+the mirror with the opposite X sign because `R_y` carries minus signs where
+`R_x` does not: `atan2(-ax, az)` has derivative `+gy`, so it is paired with
+`+gy`. Using `atan2(+ax, az)` with `+gy` makes the filter settle on `-theta`
+while the accelerometer publishes `+theta`. The controller then gets a
+sign-flipped angle and the robot is uncontrollable, no matter what the gains
+are.
 
 Check it before you ever arm it: power up, run `python check_axes.py`, and
 tilt the robot forward, backward, then sideways when prompted. It prints
@@ -93,8 +95,9 @@ that with `IMU_BALANCE_AXIS_Y`. They must agree.
 What must hold is that the angle and the rate point the **same** way. Which
 absolute sign that is depends on how the module is physically oriented, so
 `IMU_PITCH_SIGN` ships as a **runtime switch** (`y` / `y!`) rather than a
-constant to reason about. This build defaults to `-1.0f`, meaning a forward
-tilt reads **negative** pitch — that is the value the robot balanced with.
+constant to reason about. This build defaults to `-1.0f`, which turns the
+negative raw `atan2(-ax, az)` of a forward lean into **positive** pitch —
+the convention `pid.h` expects.
 
 Test it with the wheels off the ground: tilt the robot forward, then send
 `m0.3`. The wheels must drive **toward** the lean. If they drive away, the
@@ -132,6 +135,30 @@ marginally safer.
 Wire both motors identically (AO1→M+, AO2→M−, and BO1→M+, BO2→M−). If a
 wheel spins the wrong way, flip `MOTOR_L_INVERT` / `MOTOR_R_INVERT` in
 `include/config.h` rather than re-soldering.
+
+### Yaw sign check (one-wheel twist)
+
+Balancing and steering are independent loops. A robot can balance perfectly
+and still pivot on one wheel if the yaw feedback has the wrong sign or too
+much gain, because the differential mixer can subtract more than the balance
+term from one side. Check it before blaming the tilt axis:
+
+1. Wheels off the ground, hold the robot upright. `a` to arm.
+2. Twist the body **counter-clockwise seen from above** (a left turn).
+3. The yaw damper should **resist** the twist: left wheel forward, right wheel
+   backward. A correct damper always fights the motion you impose.
+4. If the wheels **help** the twist, stop. Disarm (`d`), send `Y!` (or swap the
+   two motor channel connectors), then `a` again and repeat.
+5. Once it resists, if it still shivers or twists while balancing, lower the
+   gain with `g0.0010` and/or the clamp with `G0.20`. Start from
+   `TURN_KP 0.0018`, `TURN_MAX 0.25`.
+6. Set the working sign as `IMU_YAW_SIGN` in `include/config.h`; `Y` is a
+   runtime test and is not saved to flash.
+
+Do **not** flip both `MOTOR_*_INVERT` flags to fix a spin: that inverts the
+whole balance loop. It also cannot fix a left/right channel swap — swapping
+`AO1/AO2` with `BO1/BO2` inverts only the differential, which is exactly what a
+wrong yaw sign looks like.
 
 ---
 

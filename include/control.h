@@ -18,6 +18,17 @@ void  nudgeSetpoint(float delta);
 /* Runtime gain tuning - lets you re-tune over serial without a reflash. */
 void tune(float kp, float ki, float kd);
 void gains(float* kp, float* ki, float* kd);
+
+/* Yaw / steering loop. Kept separate from the balance gains because a wrong
+ * or too-large differential is what makes the robot pivot on one wheel and
+ * roll over, not what makes it fail to balance. `kp` < 0 or `maxDuty` < 0
+ * leaves that value unchanged. */
+void setTurn(float kp, float maxDuty);
+void turn(float* kp, float* maxDuty);
+/* Flip the gyro-Z sign used by the damping term. Must only be called while
+ * disarmed: inverting a live differential command spins the robot. */
+void setYawSign(float sign);
+float yawSign();
 /* Individual PID contributions, for tuning diagnostics. `i` is the useful
  * one: with no wheel feedback a saturated integrator is the only visible
  * evidence that the robot is holding a lean it should not be holding. */

@@ -128,7 +128,7 @@ Notes:
   |---|---|---|
   | ~0, barely moves | wrong *axis* — the angle is coming from the roll plane | `IMU_BALANCE_AXIS_Y` / `axisTilt()` |
   | drives *away* from the fall and accelerates | the loop direction bit is wrong — a mounting fact, not derivable from the axes | `y!` (live), then `z`, then `S` |
-  | plausible, but the robot drives *away* from the fall | angle and rate disagree in sign — the filter settles at `-theta` while the accel publishes `+theta` | pair `atan2(+ax, az)` with `+gy` (mirror the roll pair, `atan2(+ay, az)` with `+gx`) |
+  | plausible, but the robot drives *away* from the fall | angle and rate disagree in sign — the filter settles at `-theta` while the accel publishes `+theta` | pair `atan2(-ax, az)` with `+gy` (mirror the roll pair, `atan2(+ay, az)` with `+gx`) |
 
   A wrong sign is not a tuning problem: the loop becomes positive feedback,
   the command pins at 100 % duty, the robot swings about ±10° for a few
@@ -182,7 +182,11 @@ unwanted rotation from motor mismatch.
 
 If the robot slowly spins with the stick centred, the gyro's Z axis is
 mounted inverted relative to the wheels: flip `IMU_YAW_SIGN` in `config.h`
-rather than editing the maths.
+rather than editing the maths. The `Y` command flips it live (disarmed only)
+for the hand-twist test described in `docs/WIRING.md`; `Y!` twice restores it.
+The differential is also clamped to `TURN_MAX` so a large yaw swing can never
+zero one wheel against the balance command. `g<v>` and `G<v>` tune the gain
+and the clamp without a reflash.
 
 ### Dead-man timer
 
@@ -436,28 +440,22 @@ task (other core).
    > back as +0.3°, and gyro bias set the standing lean. That is why a
    > permanent trim was needed and why `IMU_LPF_TAU_S` was so sensitive.
    >
-   > **The subtler fault: a self-inconsistent pair.** Fixing the axis to
-   > `atan2(-ax, az)` while keeping `rate = +gy` left the angle and the rate
+   > **The rule: the pair must be self-consistent.** On a right-handed MPU
+   > frame `d/dt atan2(+ay, az) = +gx`, so roll is `atan2(+ay, az)` with
+   > `+gx`. Pitch is the mirror with the opposite X sign, because `R_y`
+   > carries minus signs where `R_x` does not:
+   > `d/dt atan2(-ax, az) = +gy`, so pitch is `atan2(-ax, az)` with `+gy`.
+   > Pairing `atan2(+ax, az)` with `+gy` leaves the angle and the rate
    > pointing in *opposite* directions. Because the complementary filter is
-   > ~99 % gyro integration at `tau` 0.35, it then settled on `-theta` while
-   > the accelerometer published `+theta`, and the controller was handed a
-   > sign-flipped angle. Flipping `IMU_PITCH_SIGN` to `-1.0f` on top of that
-   > did not fix it — it just made the failure look like a gain problem. The
-   > robot was flatly uncontrollable in both configurations. The rule is that
-   > the pair must be *consistent*: the roll pair `atan2(+ay, az)` with `+gx`
-   > is correct because `d/dt atan2(ay, az) = +gx`, so pitch must be
-   > `atan2(+ax, az)` with `+gy`. `IMU_PITCH_SIGN` then only chooses which
-   > physical lean counts as positive, and it ships at `-1.0f` because that is
-   > the value the robot actually balanced with — a forward lean reads
-   > negative here. It is a runtime switch (`y`) on purpose: two static
-   > analyses in a row got it wrong, and only the robot on the floor can
-   > settle it.
-   >
-   > Verified in a cart-pole simulation mirroring the firmware loop: only
-   > `atan2(+ax, az)` with `+1.0f` balances (peak 4.2°, 0 % saturation). The
-   > other three combinations all fall at 43-73 % saturation. On the real
-   > flight log taken with `atan2(-ax, az)` and `+1.0f`, the signature was
-   > `corr(err, rate) = +0.35`, duty saturated ~100 % of the time, fall at 8 s.
+   > ~99 % gyro integration at `tau` 0.35, it then settles on `-theta` while
+   > the accelerometer publishes `+theta`, and the controller is handed a
+   > sign-flipped angle. No gain and no `IMU_PITCH_SIGN` value can rescue
+   > that: the estimator itself is inconsistent. `IMU_PITCH_SIGN` then only
+   > chooses which physical lean counts as positive, and it ships at
+   > `-1.0f`: the raw `atan2(-ax, az)` of a forward lean is negative, so the
+   > published pitch becomes positive — the convention `pid.h` expects. It
+   > is a runtime switch (`y`) on purpose; only the robot on the floor can
+   > settle the absolute direction.
 2. **Motors, no PID.** Disarm. Temporarily call
    `s_left.set(0.3f)` from `control::begin()` and confirm both wheels push
    the robot *forward*. Fix `MOTOR_L_INVERT` / `MOTOR_R_INVERT` if not.

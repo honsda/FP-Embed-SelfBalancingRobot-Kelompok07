@@ -42,6 +42,14 @@ bool     s_rcOk     = false;
 float    s_kp = PID_KP, s_ki = PID_KI, s_kd = PID_KD;
 float    s_iLimit = PID_I_LIMIT;
 float    s_dLpfHz = PID_D_LPF_HZ;
+/* Yaw damping is its own loop and its own set of knobs. `g` / `G` tune them
+ * live and `Y` flips the gyro sign: a yaw axis with no wheel feedback has no
+ * way to recover from an inverted or over-aggressive differential except by
+ * being retuned by hand. Runtime, not compile-time, for the same reason as
+ * the pitch sign - the correct sign is a mounting fact. */
+float    s_turnKp   = TURN_KP;
+float    s_turnMax  = TURN_MAX;
+float    s_yawSign  = IMU_YAW_SIGN;
 float    s_outL = 0.0f, s_outR = 0.0f;
 uint32_t s_loops  = 0;
 uint32_t s_faults = 0;
@@ -557,9 +565,16 @@ void step() {
    * Positive yaw rate = counter-clockwise (seen from above) = LEFT turn.
    * A left turn needs the right wheel faster, so `turn` is SUBTRACTED from
    * the left wheel and ADDED to the right. With yawCmd = 0 this reduces to
-   * plain damping of the measured rate. */
-  const float yawMeas = IMU_YAW_SIGN * imu.yawRate;
-  const float turn    = TURN_KP * (s_yaw - yawMeas);
+   * plain damping of the measured rate.
+   *
+   * The clamp is not cosmetic: without it a large measured yaw rate drives
+   * |turn| past the balance term `base`, the mixer zeros one wheel, and the
+   * robot pivots on the other instead of driving both. That is the "suddenly
+   * only one wheel" symptom, and it is a steering-loop fault, not a tilt-axis
+   * one. */
+  const float yawMeas = s_yawSign * imu.yawRate;
+  const float turn    = clampf(s_turnKp * (s_yaw - yawMeas),
+                               -s_turnMax, s_turnMax);
 
   s_outL = clampf(base - turn, -1.0f, 1.0f);
   s_outR = clampf(base + turn, -1.0f, 1.0f);
@@ -647,6 +662,19 @@ void pidTerms(float* p, float* i, float* d) {
   if (i) *i = s_pid.i();
   if (d) *d = s_pid.d();
 }
+
+void setTurn(float kp, float maxDuty) {
+  if (kp >= 0.0f)       s_turnKp  = clampf(kp, 0.0f, 0.05f);
+  if (maxDuty >= 0.0f)  s_turnMax = clampf(maxDuty, 0.0f, 1.0f);
+}
+
+void turn(float* kp, float* maxDuty) {
+  if (kp)      *kp      = s_turnKp;
+  if (maxDuty) *maxDuty = s_turnMax;
+}
+
+void setYawSign(float sign) { s_yawSign = (sign < 0.0f) ? -1.0f : 1.0f; }
+float yawSign() { return s_yawSign; }
 
 bool amagOk(float amag, bool tight) {
   const float lo = tight ? ZERO_AMAG_MIN : ARM_AMAG_MIN;

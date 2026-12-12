@@ -340,7 +340,7 @@ error      = pitch − setpoint
 out        = Kp·error + Ki·∫error dt + Kd·rate      (dibatasi ±1)
 motorL     = out + yaw_correction
 motorR     = out − yaw_correction
-yaw_correction = TURN_KP · (yaw_rate − yaw_target)
+yaw_correction = clamp(TURN_KP · (yaw_rate − yaw_target), ±TURN_MAX)
 ```
 
 * **Derivative on measurement** (`+Kd·rate`, dengan `rate` dari giroskop)
@@ -362,7 +362,11 @@ yaw_correction = TURN_KP · (yaw_rate − yaw_target)
   integrator "gigi" bila robot menahan *lean* kecil terus-menerus, tetapi
   terlalu besar membuatnya berburu.
 * **Redaman yaw** memanfaatkan giroskop Z. Tidak ada odometri, sehingga
-  heading hanya stabil jangka pendek.
+  heading hanya stabil jangka pendek. Koreksi ini **dibatasi** `TURN_MAX`
+  karena tanpa batas, ayunan yaw besar dapat menghapus seluruh perintah
+  balancing pada satu roda (roda itu berhenti, roda lain mendorong) dan robot
+  berputar lalu jatuh. Tanda giroskop Z dapat dibalik *live* dengan `Y!`;
+  gain dan batasnya dengan `g<v>` dan `G<v>`.
 
 ### 6.3 Gain bawaan
 
@@ -374,7 +378,8 @@ yaw_correction = TURN_KP · (yaw_rate − yaw_target)
 | `PID_I_LIMIT` | 0,05 | batas integral (di bawah rentang output) |
 | `PID_I_BAND_DEG` | 0,5 | di bawah galat ini integrator tidak mengisi |
 | `PID_I_LEAK_HZ` | 2,0 | laju luruh integrator di dalam pita (τ = 0,5 s) |
-| `TURN_KP` | 0,0040 | redaman yaw per derajat/detik |
+| `TURN_KP` | 0,0018 | redaman yaw per derajat/detik |
+| `TURN_MAX` | 0,25 | batas koreksi yaw (duty) |
 | `CONTROL_HZ` | 250 | periode kendali 4 ms |
 | `IMU_SAMPLE_HZ` | 500 | periode target 2 ms. *Polling* terukur ≈ 2,7 ms (376 Hz) |
 | `MOTOR_DEADBAND` | 0,008 | di bawah ini dianggap berhenti |
@@ -472,8 +477,10 @@ Kriteria:
 > **Arah loop ditentukan oleh `IMU_PITCH_SIGN`, dan itu saklar runtime.**
 > Konstanta itu mengalikan sudut akselerometer **dan** laju giroskop sekaligus,
 > jadi nilainya konsisten di kedua pilihan; yang berubah hanya **arah** loop.
-> Nilai yang dipakai build ini adalah **`-1.0f`**: pitch depan terbaca
-> **negatif**. Itu bukan pilihan konvensi, itu hasil pengukuran dudukan.
+> Nilai yang dipakai build ini adalah **`-1.0f`**: sudut mentah
+> `atan2(-ax, az)` untuk miring ke depan bernilai negatif, sehingga pitch
+> terbit menjadi **positif** — sesuai konvensi `pid.h` (positif = roda maju).
+> Itu bukan pilihan konvensi, itu hasil pengukuran dudukan.
 >
 > Jangan menebak nilainya dari analisis sumbu. Tanda `ax` saat robot miring ke
 > depan bergantung pada orientasi fisik modul, dan tidak ada kode yang bisa
@@ -507,7 +514,8 @@ Kriteria:
 > sudut yang tandanya terbalik. Robot langsung tidak bisa dikendalikan.
 > Aturannya simetris dan mudah diperiksa: pasangan roll sudah benar, yaitu
 > `atan2(+ay, az)` dengan `+gx`, karena turunan `atan2(ay,az)` memang `+gx`.
-> Maka pasangan pitch harus `atan2(+ax, az)` dengan `+gy`.
+> Maka pasangan pitch adalah `atan2(-ax, az)` dengan `+gy` (tanda X berbeda
+> karena `R_y` membawa tanda minus yang tidak dimiliki `R_x`).
 >
 > Tanda yang salah **bukan** masalah tuning: loop jadi umpan balik positif,
 > perintah langsung jenuh 100 %, robot berayun ±10° beberapa detik lalu jatuh,
@@ -538,7 +546,7 @@ benar. Jika terbalik, ubah `MOTOR_L_INVERT` / `MOTOR_R_INVERT` di
 3. Motor masih terlepas. Amati `pitch` di dashboard sambil memiringkan robot.
    Jalankan `python check_axes.py` sekali untuk memastikan sumbu sudut dan
    sumbu laju cocok (`IMU_BALANCE_AXIS_Y`). Pada frame ini sumbu roda
-   sejajar chip **Y**, jadi pitch = `atan2(+ax, az)` dengan laju `gy`, dan
+   sejajar chip **Y**, jadi pitch = `atan2(-ax, az)` dengan laju `gy`, dan
    `IMU_PITCH_SIGN = -1.0f` pada build ini. Yang wajib benar adalah sudut dan
    laju **searah**; arah absolutnya ditentukan perintah `y` (lihat §7.1).
    Miringkan ke depan: catat tanda `pitch`. Lalu putar roda dengan `m0.3` —

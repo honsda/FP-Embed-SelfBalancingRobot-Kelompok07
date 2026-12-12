@@ -10,6 +10,7 @@
 #include "imu.h"
 #include "motor.h"
 #include "persist.h"
+#include "pid.h"
 #include "state.h"
 #include "telemetry.h"
 
@@ -62,6 +63,9 @@ String help() {
       "  o<v>   set IMU mount offset, deg (normally measured by `z`)\n"
       "  y      show the loop direction; y! flips it (robot drives away from\n"
       "         the fall? flip this - then `z` again)\n"
+      "  Y      show yaw sign / damping; Y! flips the gyro sign (disarmed)\n"
+      "  g<v>   set yaw damping gain (default 0.0018)\n"
+      "  G<v>   set yaw differential clamp (default 0.25 duty)\n"
       "  S      save trim + gains to flash (survives power-off)\n"
       "  !      forget saved settings (reboot for config.h defaults)\n"
       "  v      toggle the serial plot stream\n"
@@ -80,7 +84,7 @@ String status() {
   float tp, ti, td;
   control::pidTerms(&tp, &ti, &td);
 
-  char a[248], b[208], c[224];
+  char a[248], b[208], c[224], e[128];
   snprintf(a, sizeof(a),
            "# mode=%s  pitch=%+.2f  rate=%+.1f  roll=%+.1f  sp=%+.2f  "
            "out=%+.3f  L=%+.3f R=%+.3f  bias_y=%+.2f  sign=%+.0f\n",
@@ -105,7 +109,14 @@ String status() {
            tp, ti, td, (double)control::iLimit(), (double)control::dLpfHz(),
            (double)imu::pitchOffset(),
            imu::gyroBiasDps() * imu::filterTau());
-  return String(a) + b + c;
+  float tkp = 0.0f, tmax = 0.0f;
+  control::turn(&tkp, &tmax);
+  snprintf(e, sizeof(e),
+           "# yaw  sign=%+.0f  kp=%.4f  clamp=%.2f  meas=%+.0f dps -> turn=%+.3f\n",
+           (double)control::yawSign(), (double)tkp, (double)tmax,
+           (double)m.yawRate,
+           (double)clampf(control::yawSign() * m.yawRate * tkp, -tmax, tmax));
+  return String(a) + b + c + e;
 }
 
 String execute(const char* line) {
@@ -145,6 +156,50 @@ String execute(const char* line) {
   if (s[0] == '!') {
     persist::clear();
     return String("saved settings erased - reboot for config.h defaults\n");
+  }
+
+  /* Yaw sign. Uppercase so it cannot be confused with `y` (balance-loop
+   * direction). Deliberately disarmed-only: a differential command that
+   * reverses while the wheels are driving is an instant spin. */
+  if (s[0] == 'Y') {
+    float want = 0.0f;
+    if (s[1] == '!') {
+      want = -control::yawSign();
+    } else if (argPresent(s)) {
+      want = argFloat(s);
+    } else {
+      float tkp = 0.0f, tmax = 0.0f;
+      control::turn(&tkp, &tmax);
+      char q[160];
+      snprintf(q, sizeof(q),
+               "yaw sign = %+.0f  kp=%.4f  clamp=%.2f  (flip with `Y!` if a "
+               "hand twist is assisted instead of resisted)\n",
+               (double)control::yawSign(), (double)tkp, (double)tmax);
+      return String(q);
+    }
+    if (shared::mode() != BotMode::DISARMED) {
+      return String("refused: disarm first - flipping yaw feedback while "
+                    "armed would spin the robot\n");
+    }
+    control::setYawSign(want);
+    char b[160];
+    snprintf(b, sizeof(b),
+             "yaw sign = %+.0f  (runtime only - set IMU_YAW_SIGN in config.h "
+             "once the hand-twist test is right)\n",
+             (double)control::yawSign());
+    return String(b);
+  }
+
+  /* Yaw differential clamp. Safe to change while armed. */
+  if (s[0] == 'G') {
+    float tkp = 0.0f, tmax = 0.0f;
+    control::turn(&tkp, &tmax);
+    if (argPresent(s)) control::setTurn(-1.0f, argFloat(s));
+    control::turn(&tkp, &tmax);
+    char b[96];
+    snprintf(b, sizeof(b), "yaw clamp = %.2f duty  (kp=%.4f)\n",
+             (double)tmax, (double)tkp);
+    return String(b);
   }
 
   switch (tolower((unsigned char)s[0])) {
@@ -307,6 +362,17 @@ String execute(const char* line) {
       if (argPresent(s)) motor::setKick(argFloat(s));
       char b[48];
       snprintf(b, sizeof(b), "kick = %.3f duty\n", motor::kick());
+      return String(b);
+    }
+
+    case 'g': {
+      float tkp = 0.0f, tmax = 0.0f;
+      control::turn(&tkp, &tmax);
+      if (argPresent(s)) control::setTurn(argFloat(s), -1.0f);
+      control::turn(&tkp, &tmax);
+      char b[80];
+      snprintf(b, sizeof(b), "yaw kp = %.4f  clamp = %.2f duty\n",
+               (double)tkp, (double)tmax);
       return String(b);
     }
 
